@@ -65,6 +65,7 @@ function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch (e) { toast("No se pudo guardar: " + e.message); }
   if (NATIVE) nativeReschedule();
+  else if (typeof pushResync === "function") pushResync();
 }
 
 // Borra marcas de avisos antiguas para que el almacenamiento no crezca sin fin
@@ -283,6 +284,7 @@ function checkReminders() {
   for (const d of fresh) {
     state.notified[`${d.key}@${d.fireAt}`] = true;
     if (NATIVE) continue; // en la app nativa la alarma ya la lanzó el sistema
+    if (state.settings.pushOn && Notification.permission === "granted") continue; // el aviso llega por push desde el servidor
     const extra = [d.med.food, d.med.notes].filter(Boolean).join(" · ");
     const repeat = d.fireAt > (state.snooze[d.key] || d.due.getTime());
     notify(
@@ -1396,6 +1398,7 @@ function bind() {
     }))) return;
     try {
       toast("Borrando…");
+      if (!NATIVE && state.settings.pushOn) await pushDisable();
       await syncDeleteAccount();
     } catch (e) {
       ask({ title: "No se pudo borrar tu cuenta", text: friendlyError(e), ok: "Entendido", cancel: false });
