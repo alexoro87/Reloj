@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f9d8a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="MediHora">
+  <title>MediHora</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- Aviso de toma pendiente (en la app) -->
+  <div id="alarm" class="alarm hidden" role="alertdialog" aria-live="polite">
+    <div class="alarm-card">
+      <div class="alarm-title">💊 Es hora de tu medicina</div>
+      <p class="alarm-sub">Cuando la tomes, márcala aquí.</p>
+      <div id="alarm-list"></div>
+      <button class="btn ghost full" id="alarm-close">Cerrar</button>
+    </div>
+  </div>
+
+  <main id="app">
+
+    <!-- HOY -->
+    <section id="view-today" class="view active">
+      <header class="top">
+        <div>
+          <div class="muted small" id="greeting">Hola</div>
+          <h1 id="today-title">Hoy</h1>
+        </div>
+        <button class="icon-btn" id="btn-go-today" title="Ir a hoy">Hoy</button>
+      </header>
+      <div class="profile-bar" aria-label="Persona"></div>
+
+      <div class="week" id="week"></div>
+
+      <div class="summary card">
+        <div class="ring" id="ring">
+          <svg viewBox="0 0 36 36">
+            <circle class="ring-bg" cx="18" cy="18" r="15.9"></circle>
+            <circle class="ring-fg" id="ring-fg" cx="18" cy="18" r="15.9" stroke-dasharray="0 100"></circle>
+          </svg>
+          <span id="ring-text">0%</span>
+        </div>
+        <div>
+          <div class="summary-big" id="summary-big">0 de 0 tomas</div>
+          <div class="muted" id="summary-sub">Sin medicinas programadas</div>
+        </div>
+      </div>
+
+      <div id="notif-banner" class="banner hidden">
+        <span>Activa las notificaciones para recibir los recordatorios.</span>
+        <button class="btn small" id="btn-enable-notif">Activar</button>
+      </div>
+
+      <div id="today-list"></div>
+    </section>
+
+    <!-- MEDICAMENTOS -->
+    <section id="view-meds" class="view">
+      <header class="top">
+        <h1>Medicamentos</h1>
+        <button class="icon-btn" data-start-scan>📷 Escanear receta</button>
+      </header>
+      <div class="profile-bar" aria-label="Persona"></div>
+      <div id="meds-list"></div>
+      <button class="btn full" id="btn-add-med-2">+ Agregar medicamento</button>
+    </section>
+
+    <!-- PROGRESO -->
+    <section id="view-progress" class="view">
+      <header class="top">
+        <h1>Progreso</h1>
+      </header>
+      <div class="profile-bar" aria-label="Persona"></div>
+      <div class="seg prog-seg">
+        <button type="button" data-go="progress">Resumen</button>
+        <button type="button" data-go="reports">Horarios y reportes</button>
+      </div>
+      <div class="stats">
+        <div class="card stat"><div class="stat-num" id="st-7">–</div><div class="muted small">Cumplimiento 7 días</div></div>
+        <div class="card stat"><div class="stat-num" id="st-30">–</div><div class="muted small">Cumplimiento 30 días</div></div>
+        <div class="card stat"><div class="stat-num" id="st-streak">0</div><div class="muted small">Días seguidos al 100%</div></div>
+      </div>
+      <div class="card">
+        <h3>Últimos 14 días</h3>
+        <div class="bars" id="bars"></div>
+      </div>
+      <div class="card">
+        <h3>Por medicamento (30 días)</h3>
+        <div id="per-med"></div>
+      </div>
+      <div class="card">
+        <h3>Historial reciente</h3>
+        <div id="history"></div>
+      </div>
+    </section>
+
+    <!-- REPORTES -->
+    <section id="view-reports" class="view">
+      <header class="top">
+        <h1>Progreso</h1>
+        <div class="btn-row" style="margin:0">
+          <button class="icon-btn" id="btn-csv">⬇ CSV</button>
+          <button class="icon-btn" id="btn-pdf">🖨 PDF</button>
+        </div>
+      </header>
+      <div class="profile-bar" aria-label="Persona"></div>
+      <div class="seg prog-seg">
+        <button type="button" data-go="progress">Resumen</button>
+        <button type="button" data-go="reports">Horarios y reportes</button>
+      </div>
+
+
+      <div class="filters">
+        <select id="rep-med" aria-label="Medicamento"></select>
+        <select id="rep-time" aria-label="Horario"></select>
+        <div class="seg" id="rep-range">
+          <button type="button" data-days="7" class="active">7 días</button>
+          <button type="button" data-days="14">14 días</button>
+          <button type="button" data-days="30">30 días</button>
+        </div>
+      </div>
+
+      <div id="rep-empty" class="empty hidden"><div class="big">📊</div><p>Agrega un medicamento para ver reportes.</p></div>
+
+      <div id="rep-body">
+        <div class="stats">
+          <div class="card stat"><div class="stat-num" id="rep-ontime">–</div><div class="muted small">A tiempo (±30 min)</div></div>
+          <div class="card stat"><div class="stat-num" id="rep-avg">–</div><div class="muted small">Desfase promedio</div></div>
+          <div class="card stat"><div class="stat-num" id="rep-missed">–</div><div class="muted small">Omitidas o sin registrar</div></div>
+        </div>
+
+        <div class="card viz">
+          <h3>Hora programada vs. hora real</h3>
+          <div class="legend">
+            <span><i class="key key-plan"></i>Programada</span>
+            <span><i class="key key-real"></i>Real</span>
+            <span><b class="miss-ico">✕</b>No tomada</span>
+          </div>
+          <div class="chart-wrap" id="chart-wrap">
+            <svg id="chart" role="img" aria-label="Gráfica de hora programada contra hora real de cada toma"></svg>
+            <div class="tip hidden" id="tip"></div>
+          </div>
+          <p class="muted small">Toca o pasa el dedo sobre la gráfica para ver el detalle de cada día.</p>
+        </div>
+
+        <div class="card">
+          <h3 id="rep-table-title">Detalle por día</h3>
+          <div class="table-scroll">
+            <table class="rep-table">
+              <thead><tr><th>Fecha</th><th>Real</th><th>Desfase</th><th>Estado</th></tr></thead>
+              <tbody id="rep-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section id="view-settings" class="view">
+      <header class="top">
+        <h1>Ajustes</h1>
+      </header>
+
+      <button class="card help-card" type="button" id="btn-help">
+        <span class="help-card-ico">?</span>
+        <span><b>Ayuda y tutorial</b><br><span class="muted small">Cómo agregar medicinas, avisos, familia y reportes</span></span>
+        <span class="chev">›</span>
+      </button>
+
+      <div class="card">
+        <label class="field">
+          <span>Tu nombre</span>
+          <input id="set-name" type="text" placeholder="Ej. Mamá" maxlength="40">
+        </label>
+        <p class="hint" style="margin-top:-8px">Así te verá tu familia cuando registres una toma.</p>
+        <label class="row-toggle">
+          <span>Letra grande</span>
+          <input id="set-big" type="checkbox">
+        </label>
+        <label class="row-toggle">
+          <span>Sonido de aviso (con la app abierta)</span>
+          <input id="set-sound" type="checkbox">
+        </label>
+        <label class="field">
+          <span>Si no la registro, volver a avisarme</span>
+          <select id="set-repeat">
+            <option value="0">No repetir</option>
+            <option value="5">Cada 5 minutos</option>
+            <option value="10">Cada 10 minutos</option>
+            <option value="15">Cada 15 minutos</option>
+            <option value="30">Cada 30 minutos</option>
+          </select>
+        </label>
+        <p class="hint" style="margin-top:-8px">Se detiene al marcarla como tomada u omitida (máximo 3 horas).</p>
+        <label class="field">
+          <span>Posponer recordatorio</span>
+          <select id="set-snooze">
+            <option value="5">5 minutos</option>
+            <option value="10">10 minutos</option>
+            <option value="15">15 minutos</option>
+            <option value="30">30 minutos</option>
+            <option value="60">1 hora</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="card">
+        <h3>👨‍👩‍👧 Personas y familia</h3>
+        <p class="muted small">Lleva las medicinas de varias personas y compártelas con tu familia: todos ven las tomas al instante y quién las dio.</p>
+        <div id="people-list"></div>
+        <div class="btn-row">
+          <button class="btn ghost" id="btn-add-person">+ Agregar persona</button>
+          <button class="btn ghost" id="btn-join">🔑 Unirme con código</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Notificaciones</h3>
+        <p class="muted small" id="notif-status"></p>
+        <div class="btn-row">
+          <button class="btn" id="btn-enable-notif-2">Activar notificaciones</button>
+          <button class="btn ghost" id="btn-test-notif">Probar</button>
+        </div>
+        <p class="muted small">
+          <span class="web-only">Consejo: instala la app en tu pantalla de inicio (menú del navegador →
+          “Agregar a pantalla de inicio”) y déjala abierta en segundo plano para
+          que los avisos lleguen a tiempo. Para alarmas garantizadas usa la app de Android.</span>
+          <span class="native-only">Si tu teléfono tiene «ahorro de batería» agresivo, quita la restricción de batería para MediHora.</span>
+        </p>
+      </div>
+
+      <div class="card hidden" id="push-box">
+        <h3>🔔 Avisos con la app cerrada</h3>
+        <p class="muted small" id="push-status"></p>
+        <div class="btn-row">
+          <button class="btn" id="btn-push-on">Activar</button>
+          <button class="btn ghost hidden" id="btn-push-off">Desactivar</button>
+        </div>
+        <p class="muted small">Ideal para iPhone. Tus medicinas se guardan en el servidor para poder avisarte.</p>
+      </div>
+
+      <div class="card">
+        <h3>Copia de seguridad</h3>
+        <p class="muted small">Tus datos se guardan solo en este teléfono. Exporta una copia de vez en cuando.</p>
+        <div class="btn-row">
+          <button class="btn ghost" id="btn-export">Exportar</button>
+          <label class="btn ghost">Importar<input type="file" id="file-import" accept="application/json" hidden></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Privacidad</h3>
+        <p class="muted small">Tus datos se guardan en tu teléfono. Solo se envían al servidor si compartes un perfil o escaneas una receta.</p>
+        <div class="btn-row">
+          <a class="btn ghost small" href="https://alexoro87.github.io/Reloj/legal/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a>
+        </div>
+        <button class="btn danger full" id="btn-wipe">Borrar todos mis datos</button>
+      </div>
+
+      <p class="muted small center">MediHora no sustituye el consejo de tu médico o farmacéutico.</p>
+    </section>
+  </main>
+
+  <!-- Botón flotante -->
+  <button class="fab" id="btn-add-med" aria-label="Agregar medicamento">+</button>
+
+  <!-- Barra inferior -->
+  <nav class="tabs">
+    <button data-view="today" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.6" class="fill"/></svg>Hoy</button>
+    <button data-view="meds"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-40 12 12)"><rect x="3" y="8.5" width="18" height="7" rx="3.5"/><path d="M12 8.5v7"/></g></svg>Medicinas</button>
+    <button data-view="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/></svg>Progreso</button>
+    <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Ajustes</button>
+  </nav>
+
+  <!-- Hoja: agregar / editar medicamento -->
+  <div class="sheet-backdrop hidden" id="sheet">
+    <form class="sheet" id="med-form" autocomplete="off" novalidate>
+      <div class="sheet-head">
+        <button type="button" class="link" id="btn-cancel">Cancelar</button>
+        <strong id="sheet-title">Nuevo medicamento</strong>
+        <button type="submit" class="link strong" id="btn-save-top">Guardar</button>
+      </div>
+      <div class="steps" id="steps">
+        <button type="button" data-step="0"><i>1</i><span>Medicina</span></button>
+        <button type="button" data-step="1"><i>2</i><span>Frecuencia</span></button>
+        <button type="button" data-step="2"><i>3</i><span>Duración</span></button>
+        <button type="button" data-step="3"><i>4</i><span>Extras</span></button>
+      </div>
+
+      <div class="sheet-body">
+
+        <!-- PASO 1: medicamento -->
+        <section class="step" data-panel="0">
+          <h2 class="step-q">¿Qué medicamento es?</h2>
+          <button type="button" class="scan-cta" id="scan-cta" data-start-scan>
+            <span class="scan-cta-ico">📷</span>
+            <span><b>¿Tienes la receta?</b><br><span class="muted small">Tómale una foto y lleno los datos por ti</span></span>
+          </button>
+          <div class="scan-banner hidden" id="scan-banner">📷 Datos leídos de tu receta. <b>Revisa cada paso</b> antes de guardar.</div>
+          <div class="field hidden" id="for-field">
+            <span>¿Para quién?</span>
+            <div class="for-chips" id="for-chips"></div>
+          </div>
+          <label class="field">
+            <span>Nombre</span>
+            <input name="name" placeholder="Ej. Amoxicilina" autocomplete="off">
+          </label>
+          <div class="grid2">
+            <label class="field">
+              <span>Concentración</span>
+              <input name="strength" placeholder="Ej. 500 mg">
+            </label>
+            <label class="field">
+              <span>Forma</span>
+              <select name="form">
+                <option value="comprimido">Comprimido</option>
+                <option value="cápsula">Cápsula</option>
+                <option value="gota">Gotas</option>
+                <option value="ml">Jarabe (ml)</option>
+                <option value="inyección">Inyección</option>
+                <option value="inhalación">Inhalador</option>
+                <option value="sobre">Sobre</option>
+                <option value="aplicación">Crema / pomada</option>
+                <option value="unidad">Otro</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Cantidad por toma</span>
+            <input name="qty" type="number" min="0.25" step="0.25" value="1" inputmode="decimal">
+          </label>
+          <div class="field">
+            <span>Color</span>
+            <div class="colors" id="colors"></div>
+          </div>
+        </section>
+
+        <!-- PASO 2: cada cuánto -->
+        <section class="step" data-panel="1">
+          <h2 class="step-q">¿Cada cuánto se toma?</h2>
+          <div class="chips" id="plan-chips">
+            <button type="button" data-plan="h4">Cada 4 horas</button>
+            <button type="button" data-plan="h6">Cada 6 horas</button>
+            <button type="button" data-plan="h8">Cada 8 horas</button>
+            <button type="button" data-plan="h12">Cada 12 horas</button>
+            <button type="button" data-plan="h24">1 vez al día</button>
+            <button type="button" data-plan="d2">Cada 2 días</button>
+            <button type="button" data-plan="d3">Cada 3 días</button>
+            <button type="button" data-plan="custom">Horarios a mi medida</button>
+          </div>
+
+          <div id="plan-auto">
+            <h3 class="step-sub">¿Cuándo es la primera toma?</h3>
+            <div class="grid2">
+              <label class="field">
+                <span>Día</span>
+                <input name="firstDate" type="date">
+              </label>
+              <label class="field">
+                <span>Hora</span>
+                <input name="firstTime" type="time">
+              </label>
+            </div>
+            <p class="hint" id="plan-times-preview"></p>
+          </div>
+
+          <div id="plan-custom" class="hidden">
+            <div class="field">
+              <span>Días</span>
+              <div class="seg" id="freq-seg">
+                <button type="button" data-freq="daily" class="active">Todos los días</button>
+                <button type="button" data-freq="weekdays">Algunos días</button>
+                <button type="button" data-freq="interval">Cada X días</button>
+              </div>
+            </div>
+            <div class="field hidden" id="weekdays-field">
+              <span>¿Qué días?</span>
+              <div class="days" id="days"></div>
+            </div>
+            <label class="field hidden" id="interval-field">
+              <span>Cada cuántos días</span>
+              <input name="every" type="number" min="2" max="90" value="2">
+            </label>
+            <div class="field">
+              <span>Horarios</span>
+              <div id="times"></div>
+              <button type="button" class="btn ghost small" id="btn-add-time">+ Agregar horario</button>
+            </div>
+            <label class="field">
+              <span>Empieza el</span>
+              <input name="startDate" type="date">
+            </label>
+          </div>
+        </section>
+
+        <!-- PASO 3: por cuántos días -->
+        <section class="step" data-panel="2">
+          <h2 class="step-q">¿Por cuántos días?</h2>
+          <div class="chips" id="dur-chips">
+            <button type="button" data-dur="3">3 días</button>
+            <button type="button" data-dur="5">5 días</button>
+            <button type="button" data-dur="7">7 días</button>
+            <button type="button" data-dur="10">10 días</button>
+            <button type="button" data-dur="14">14 días</button>
+            <button type="button" data-dur="30">30 días</button>
+            <button type="button" data-dur="other">Otro</button>
+            <button type="button" data-dur="0">Uso continuo</button>
+          </div>
+          <label class="field hidden" id="dur-other">
+            <span>Número de días</span>
+            <input name="durDays" type="number" min="1" max="365" value="21" inputmode="numeric">
+          </label>
+          <div class="plan-summary" id="plan-summary" aria-live="polite"></div>
+        </section>
+
+        <!-- PASO 4: extras -->
+        <section class="step" data-panel="3">
+          <h2 class="step-q">Detalles <span class="muted small">(opcional)</span></h2>
+          <label class="field">
+            <span>Indicaciones</span>
+            <select name="food">
+              <option value="">Sin indicación</option>
+              <option value="Antes de comer">Antes de comer</option>
+              <option value="Con comida">Con comida</option>
+              <option value="Después de comer">Después de comer</option>
+              <option value="En ayunas">En ayunas</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Notas</span>
+            <textarea name="notes" rows="2" placeholder="Ej. Tomar con un vaso de agua"></textarea>
+          </label>
+
+          <div class="card inner">
+            <div class="rx-head">
+              <strong>📄 Receta médica</strong>
+              <div class="btn-row" style="margin:0">
+                <label class="btn ghost small">📷 Tomar foto
+                  <input type="file" id="rx-camera" accept="image/*" capture="environment" hidden>
+                </label>
+                <label class="btn ghost small">🖼 Galería
+                  <input type="file" id="rx-input" accept="image/*" multiple hidden>
+                </label>
+              </div>
+            </div>
+            <p class="muted small" id="rx-empty">Toma una foto de la receta o elígela de tu galería. Se guarda solo en este teléfono.</p>
+            <div class="rx-thumbs" id="rx-thumbs"></div>
+            <div class="grid2">
+              <label class="field">
+                <span>Médico</span>
+                <input name="rxDoctor" placeholder="Ej. Dra. López">
+              </label>
+              <label class="field">
+                <span>Fecha de la receta</span>
+                <input name="rxDate" type="date">
+              </label>
+            </div>
+          </div>
+
+          <div class="card inner">
+            <label class="row-toggle">
+              <span>Controlar inventario</span>
+              <input name="stockOn" type="checkbox">
+            </label>
+            <div class="grid2" id="stock-fields">
+              <label class="field">
+                <span>Me quedan</span>
+                <input name="stock" type="number" min="0" step="0.25" value="30">
+              </label>
+              <label class="field">
+                <span>Avisar cuando queden</span>
+                <input name="stockAlert" type="number" min="0" step="1" value="5">
+              </label>
+            </div>
+            <p class="hint" id="stock-hint"></p>
+          </div>
+
+          <button type="button" class="btn danger full hidden" id="btn-delete-med">Eliminar medicamento</button>
+        </section>
+      </div>
+
+      <div class="step-foot">
+        <button type="button" class="btn ghost" id="btn-step-back">Atrás</button>
+        <button type="button" class="btn" id="btn-step-next">Siguiente</button>
+        <button type="submit" class="btn hidden" id="btn-step-save">✓ Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Hoja de acciones de una toma -->
+  <div class="sheet-backdrop hidden" id="action-sheet">
+    <div class="sheet small-sheet">
+      <div class="sheet-body">
+        <div id="action-info"></div>
+        <div class="action-buttons">
+          <button class="btn full" data-act="taken">✓ Tomada</button>
+          <button class="btn ghost full" data-act="taken-other">✓ Tomada a otra hora…</button>
+          <button class="btn warn full" data-act="snooze">⏱ Posponer</button>
+          <button class="btn ghost full" data-act="skipped">✕ Omitir</button>
+          <button class="btn ghost full" data-act="undo">↺ Deshacer</button>
+          <button class="btn ghost full" data-act="close">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hoja: reporte en PDF -->
+  <div class="sheet-backdrop hidden" id="pdf-sheet">
+    <div class="sheet small-sheet">
+      <div class="sheet-body">
+        <h3>Reporte en PDF</h3>
+        <p class="muted small">Incluye un resumen, la gráfica de hora programada vs. hora real de cada medicamento, el detalle por día y, si quieres, las fotos de las recetas. Ideal para imprimir o enviar a tu médico.</p>
+        <div class="field">
+          <span>Periodo</span>
+          <div class="seg" id="pdf-range">
+            <button type="button" data-days="7">7 días</button>
+            <button type="button" data-days="14">14 días</button>
+            <button type="button" data-days="30">30 días</button>
+            <button type="button" data-days="90">90 días</button>
+          </div>
+        </div>
+        <div class="field">
+          <span>Medicamentos</span>
+          <div id="pdf-meds"></div>
+        </div>
+        <label class="row-toggle">
+          <span>Incluir tabla día por día</span>
+          <input type="checkbox" id="pdf-table" checked>
+        </label>
+        <label class="row-toggle" id="pdf-photos-row">
+          <span>Incluir fotos de las recetas</span>
+          <input type="checkbox" id="pdf-photos" checked>
+        </label>
+        <div class="action-buttons">
+          <button class="btn full" id="pdf-share">🖨 Imprimir o compartir</button>
+          <button class="btn ghost full" id="pdf-download">⬇ Descargar PDF</button>
+          <button class="btn ghost full" id="pdf-cancel">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Visor de fotos de la receta -->
+  <div class="rx-viewer hidden" id="rx-viewer" role="dialog" aria-label="Foto de la receta">
+    <div class="rx-bar">
+      <button class="link light" id="rx-close">✕ Cerrar</button>
+      <span id="rx-caption"></span>
+      <button class="link light" id="rx-share">Compartir</button>
+    </div>
+    <div class="rx-stage">
+      <button class="rx-nav" id="rx-prev" aria-label="Anterior">‹</button>
+      <img id="rx-img" alt="Foto de la receta médica">
+      <button class="rx-nav" id="rx-next" aria-label="Siguiente">›</button>
+    </div>
+    <div class="rx-bar bottom">
+      <button class="btn danger" id="rx-del">Quitar esta foto</button>
+    </div>
+  </div>
+
+  <!-- Hoja de una persona (perfil) -->
+  <div class="sheet-backdrop hidden" id="profile-sheet">
+    <div class="sheet small-sheet">
+      <div class="sheet-body" id="profile-body"></div>
+    </div>
+  </div>
+
+  <!-- Ventana de diálogo propia (en lugar de las del navegador) -->
+  <div class="dialog-backdrop hidden" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <div class="dialog">
+      <h3 id="dlg-title"></h3>
+      <p id="dlg-text" class="muted"></p>
+      <input id="dlg-input" class="hidden" autocomplete="off">
+      <div class="dialog-buttons">
+        <button class="btn full" id="dlg-ok">Aceptar</button>
+        <button class="btn ghost full" id="dlg-cancel">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Escanear receta -->
+  <input type="file" id="scan-input" accept="image/*" capture="environment" hidden>
+  <div class="scan-loading hidden" id="scan-loading" role="status" aria-live="polite">
+    <div class="scan-loading-card"><div class="spinner"></div><b>Leyendo tu receta…</b><span class="muted small">Esto tarda unos segundos</span></div>
+  </div>
+  <div class="sheet-backdrop hidden" id="scan-sheet">
+    <div class="sheet small-sheet"><div class="sheet-body" id="scan-body"></div></div>
+  </div>
+
+  <!-- Recorrido de bienvenida -->
+  <div class="tour-backdrop hidden" id="tour" role="dialog" aria-modal="true" aria-label="Recorrido de bienvenida">
+    <div class="tour-card" id="tour-card"></div>
+  </div>
+
+  <!-- Ayuda -->
+  <div class="sheet-backdrop hidden" id="help" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="sheet help-sheet">
+      <div class="sheet-head">
+        <span></span>
+        <strong id="help-title">Ayuda</strong>
+        <button type="button" class="link strong" data-help="close">Cerrar</button>
+      </div>
+      <div class="sheet-body" id="help-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="vendor/capacitor.js"></script>
+  <script src="native.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="sync.js"></script>
+  <script src="profiles.js"></script>
+  <script src="app.js"></script>
+  <script src="reports.js"></script>
+  <script src="pdf.js"></script>
+  <script src="photos.js"></script>
+  <script src="scan.js"></script>
+  <script src="push.js"></script>
+  <script src="help.js"></script>
+</body>
+</html>
