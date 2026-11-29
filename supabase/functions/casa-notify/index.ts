@@ -1,6 +1,6 @@
 // Casa en Orden: avisos push (Edge Function "casa-notify" en el proyecto Finanzas Casa).
 // Modos (POST JSON):
-//   { type: 'tick' }                 <- pg_cron cada 5 min: medicinas a su hora y resumen diario (8:00 CDMX)
+//   { type: 'tick' }                 <- pg_cron cada 5 min: resumen diario (8:00 CDMX)
 //   { type: 'test' } + Authorization <- botón "Probar" en Ajustes (solo al usuario que lo pide)
 // No requiere JWT: todo se calcula en el servidor y cada aviso se envía una sola vez
 // (claim_notification con llaves 'casa:...'), así que llamarla de más no genera avisos repetidos.
@@ -20,7 +20,6 @@ const addDaysISO = (iso: string, n: number) => {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10)
 }
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000)
-const hhmm = (d: Date) => d.toLocaleTimeString('es-MX', { timeZone: TZ, hour: 'numeric', minute: '2-digit' })
 
 let vapidReady: Promise<void> | null = null
 function ensureVapid() {
@@ -65,34 +64,6 @@ async function households(): Promise<string[]> {
   return [...new Set((data ?? []).map((r) => r.household_id as string))]
 }
 
-async function ninaDe(hid: string): Promise<string> {
-  const { data } = await sb.from('casa_config').select('nina_nombre').eq('household_id', hid).maybeSingle()
-  return (data?.nina_nombre as string | null)?.trim() || 'la niña'
-}
-
-// ---- medicinas a su hora ----
-async function medicinas(hids: string[]) {
-  if (!hids.length) return 0
-  const today = mxParts().date
-  const { data: meds } = await sb.from('casa_medicinas').select('*').in('household_id', hids).eq('activa', true).eq('avisar', true).not('cada_horas', 'is', null)
-  let sent = 0
-  for (const m of meds ?? []) {
-    if (m.fin && m.fin < today) continue
-    const { data: last } = await sb.from('casa_tomas').select('dada_en').eq('medicina_id', m.id).order('dada_en', { ascending: false }).limit(1).maybeSingle()
-    const next = last ? new Date(Date.parse(last.dada_en) + Number(m.cada_horas) * 3600000) : new Date(m.inicio)
-    const late = Date.now() - next.getTime()
-    if (late < 0 || late > 6 * 3600000) continue
-    if (!(await claim(m.household_id, `med:${m.id}:${next.toISOString()}`))) continue
-    const nina = await ninaDe(m.household_id)
-    sent += await sendTo({ household_id: m.household_id }, {
-      title: `💊 Medicina de ${nina}: ${m.nombre}`,
-      body: `${m.dosis ? m.dosis + ' · ' : ''}Le toca a las ${hhmm(next)}. Toca para marcarla como dada.`,
-      url: '#salud', tag: `med-${m.id}`,
-    })
-  }
-  return sent
-}
-
 // ---- resumen diario (8:00 CDMX) ----
 const TIPO_EMOJI: Record<string, string> = { escuela: '🏫', salud: '🩺', familia: '👨‍👩‍👧', cumple: '🎂', otro: '💳' }
 async function diario(hids: string[]) {
@@ -132,6 +103,20 @@ async function diario(hids: string[]) {
         body: toca.map((m) => m.texto).join(', '), url: '#casa', tag: 'mantenimiento',
       })
     }
+    // Vacaciones: aviso 7, 3 y 1 día antes del viaje con lo que falta empacar
+    const { data: cfg } = await sb.from('casa_config').select('viaje_destino, viaje_fecha').eq('household_id', hid).maybeSingle()
+    if (cfg?.viaje_fecha) {
+      const dv = daysBetween(date, cfg.viaje_fecha)
+      if ([7, 3, 1].includes(dv)) {
+        const { count } = await sb.from('casa_vacaciones').select('id', { count: 'exact', head: true }).eq('household_id', hid).eq('hecho', false)
+        const destino = cfg.viaje_destino?.trim() || 'el viaje'
+        sent += await sendTo({ household_id: hid }, {
+          title: `🧳 ${dv === 1 ? 'Mañana' : `Faltan ${dv} días`}: ${destino}`,
+          body: count ? `Les faltan ${count} cosa${count === 1 ? '' : 's'} de la lista de vacaciones.` : '¡La lista de vacaciones está completa!',
+          url: '#vacaciones', tag: 'vacaciones',
+        })
+      }
+    }
     const ts = tareas ?? []
     if (ts.length) {
       const { data: miembros } = await sb.from('household_members').select('user_id').eq('household_id', hid)
@@ -150,7 +135,7 @@ async function handleTest(req: Request) {
   if (!jwt) return { error: 'Sin sesión' }
   const { data, error } = await sb.auth.getUser(jwt)
   if (error || !data.user) return { error: 'Sesión inválida' }
-  const sent = await sendTo({ user_id: data.user.id }, { title: '✅ Avisos de Casa en Orden activos', body: 'Te avisaremos de medicinas, eventos, tareas y pendientes de la casa.', url: '#inicio' })
+  const sent = await sendTo({ user_id: data.user.id }, { title: '✅ Avisos de Casa en Orden activos', body: 'Te avisaremos de eventos, tareas, pendientes de la casa y tus vacaciones.', url: '#inicio' })
   return { sent }
 }
 
@@ -162,7 +147,7 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}))
     let result: unknown
-    if (body.type === 'tick') { const hids = await households(); result = { med: await medicinas(hids), daily: await diario(hids) } }
+    if (body.type === 'tick') { const hids = await households(); result = { daily: await diario(hids) } }
     else if (body.type === 'test') result = await handleTest(req)
     else return new Response(JSON.stringify({ error: 'Solicitud inválida' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } })
     return new Response(JSON.stringify(result), { headers: { ...cors, 'Content-Type': 'application/json' } })

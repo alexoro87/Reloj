@@ -33,7 +33,7 @@ const ls = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2200); }
-const TABLES = ["casa_super", "casa_tareas", "casa_eventos", "casa_mantenimiento", "casa_medicinas", "casa_tomas", "casa_config"];
+const TABLES = ["casa_super", "casa_tareas", "casa_eventos", "casa_mantenimiento", "casa_vacaciones", "casa_config"];
 const SINCE_TOMAS = () => new Date(Date.now() - 45 * 86400000).toISOString();
 
 /* ---------- backend: Supabase ---------- */
@@ -70,6 +70,9 @@ function supaApi() {
     async removeSub(endpoint) { must(await sb.from("casa_push_subscriptions").delete().eq("endpoint", endpoint)); },
     async testPush() { const r = await sb.functions.invoke("casa-notify", { body: { type: "test" } }); if (r.error) throw r.error; return r.data; },
     async insert(t, row) { return must(await sb.from(t).insert(row).select().single()); },
+    async insertMany(t, rows) { return must(await sb.from(t).insert(rows).select()); },
+    async updateWhere(t, hid, patch) { must(await sb.from(t).update(patch).eq("household_id", hid)); },
+    async removeWhere(t, hid) { must(await sb.from(t).delete().eq("household_id", hid)); },
     async update(t, id, patch) { must(await sb.from(t).update(patch).eq("id", id)); },
     async remove(t, id) { must(await sb.from(t).delete().eq("id", id)); },
     subscribe(hid, onChange, onStatus) {
@@ -100,6 +103,9 @@ function demoApi() {
     async vapidPublic() { throw new Error("demo"); }, async saveSub() {}, async removeSub() {}, async testPush() { throw new Error("demo"); },
     async insert(t, row) { const r = Object.assign({ id: uuid(), created_at: new Date().toISOString() }, t === "casa_tomas" ? { dada_en: new Date().toISOString(), dada_por: "demo-yo" } : {}, row); (db[t] = db[t] || []).push(r); persist(); return r; },
     async update(t, id, patch) { const r = db[t].find(x => x.id === id); if (r) Object.assign(r, patch); persist(); },
+    async insertMany(t, rows) { const out = rows.map(row => Object.assign({ id: uuid(), created_at: new Date(Date.now() + Math.random()).toISOString() }, row)); db[t] = (db[t] || []).concat(out); persist(); return out; },
+    async updateWhere(t, hid, patch) { (db[t] || []).forEach(r => Object.assign(r, patch)); persist(); },
+    async removeWhere(t) { db[t] = []; persist(); },
     async remove(t, id) { db[t] = (db[t] || []).filter(x => x.id !== id); if (t === "casa_medicinas") db.casa_tomas = (db.casa_tomas || []).filter(x => x.medicina_id !== id); persist(); },
     subscribe(hid, onChange, onStatus) { onStatus("demo"); },
   };
@@ -126,10 +132,10 @@ function demoSeed() {
       ["Revisar detectores de humo", "General", 180, -40], ["Fumigación", "General", 180, -150]]
       .map(([t, a, f, d]) => r({ texto: t, area: a, frecuencia_dias: f, ultima: iso(addDays(TODAY, d)) }))
       .concat([r({ texto: "Arreglar la llave del baño", area: "Baños", frecuencia_dias: null, fecha_limite: iso(addDays(TODAY, 3)), ultima: iso(TODAY) })]),
-    casa_config: [{ household_id: H, nina_nombre: "Sofi" }],
-    casa_medicinas: [r({ id: "demo-med-1", nombre: "Amoxicilina", dosis: "5 ml", cada_horas: 8, inicio: new Date(Date.now() - 30 * 3600000).toISOString(), fin: iso(addDays(TODAY, 5)), notas: "Con alimento", activa: true, avisar: true }),
-      r({ id: "demo-med-2", nombre: "Paracetamol infantil", dosis: "4 ml", cada_horas: null, inicio: new Date().toISOString(), fin: null, notas: "Solo si tiene fiebre de 38 °C o más", activa: true, avisar: false })],
-    casa_tomas: [-30, -22, -14, -6.5].map(h => r({ medicina_id: "demo-med-1", dada_en: new Date(Date.now() + h * 3600000).toISOString(), dada_por: h === -14 ? "demo-ella" : "demo-yo" })),
+    casa_config: [{ household_id: H, nina_nombre: "Sofi", viaje_destino: "Mazatlán", viaje_fecha: iso(addDays(TODAY, 12)) }],
+    casa_vacaciones: [["Identificaciones (INE)", "Documentos", true], ["Reservaciones de hotel y vuelos", "Documentos", true], ["Trajes de baño", "Playa y paseo", false],
+      ["Bloqueador solar", "Playa y paseo", false], ["Su peluche o cobija favorita", "Niña", false], ["Snacks y botella de agua", "Niña", true], ["Cargadores de celular", "Electrónicos", false],
+      ["Cerrar el gas y las llaves de agua", "Antes de salir de casa", false]].map(([t, c, h]) => r({ texto: t, categoria: c, hecho: h })),
   };
 }
 
@@ -137,10 +143,10 @@ function demoSeed() {
 let api = null;
 const S = {
   user: null, screen: "boot", hid: null, households: [], members: [], sync: "conectando",
-  casa_super: [], casa_tareas: [], casa_eventos: [], casa_mantenimiento: [], casa_medicinas: [], casa_tomas: [], casa_config: [],
+  casa_super: [], casa_tareas: [], casa_eventos: [], casa_mantenimiento: [], casa_vacaciones: [], casa_config: [],
   sel: ls.get("casa-sel", { p: ["pollo"], s: ["arroz"], v: ["brocoli", "zanahoria"] }),
 };
-const VIEWS = ["inicio", "comida", "super", "agenda", "salud", "casa"];
+const VIEWS = ["inicio", "comida", "super", "agenda", "vacaciones", "casa"];
 let view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "inicio";
 const sub = { comida: "menus", agenda: "semana" };
 let whoFilter = "todos", calMonth = new Date(TODAY.getFullYear(), TODAY.getMonth(), 1), calSel = iso(TODAY);
@@ -290,7 +296,7 @@ const GLYPH = {
   comida: '<path d="M4 3v8a3 3 0 0 0 3 3v7M7 3v6M10 3v8a3 3 0 0 1-3 3"/><path d="M17 21V3c-2 1-3 4-3 8h3"/>',
   super: '<path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/>',
   agenda: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
-  salud: '<rect x="3" y="8" width="18" height="8" rx="4" transform="rotate(-45 12 12)"/><path d="M9.2 9.2l5.6 5.6"/>',
+  vacaciones: '<rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M9 11v5M15 11v5"/>',
   casa: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L3 17.8V21h3.2l6.3-6.3a4 4 0 0 0 5.2-5.4l-2.4 2.4-2.8-.6-.6-2.8z"/>',
 };
 const SYNC = { conectando: "Conectando", vivo: "En vivo", "sin-conexion": "Sin conexión", demo: "Modo demo" };
@@ -349,7 +355,7 @@ function vInicio() {
         ${hoy.length ? hoy.map(t => taskRow(t)).join("") : `<div class="empty">Nada asignado para hoy.</div>`}</section>
       <section class="card"><div class="tile-head"><h3><i style="background:var(--c-comida)"></i>Próximos eventos</h3><button class="link" data-go="agenda" data-sub="mes">Calendario</button></div>
         ${prox.length ? prox.map(evRow).join("") : `<div class="empty">No hay eventos próximos.</div>`}</section>
-      ${medCardInicio()}
+      ${vacCardInicio()}
       <section class="card"><div class="tile-head"><h3><i style="background:var(--c-comida)"></i>Lunch de mañana</h3><button class="link" data-go="comida" data-sub="lunch">Más ideas</button></div>
         <b>${esc(L.n)}</b><div class="muted small">${esc(L.p)} · ${esc(L.f)} · ${esc(L.v)}</div></section>
       <section class="card"><div class="tile-head"><h3><i style="background:var(--c-casa)"></i>Casa: atender pronto</h3><button class="link" data-go="casa">Ver todo</button></div>
@@ -490,72 +496,67 @@ function vCasa() {
   </div></main>`;
 }
 
-/* ---------- medicinas ---------- */
-const fmtHora = d => d.toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" });
-function fmtDur(ms) {
-  const m = Math.round(Math.abs(ms) / 60000), h = Math.floor(m / 60), r = m % 60;
-  return h ? `${h} h${r ? " " + r + " min" : ""}` : `${r} min`;
+/* ---------- vacaciones ---------- */
+const VAC_CATS = ["Documentos", "Ropa", "Niña", "Aseo personal", "Botiquín", "Electrónicos", "Playa y paseo", "Antes de salir de casa", "Otros"];
+const VAC_EMOJI = { "Documentos": "🪪", "Ropa": "👕", "Niña": "🧸", "Aseo personal": "🪥", "Botiquín": "🩹", "Electrónicos": "🔌", "Playa y paseo": "🏖️", "Antes de salir de casa": "🏠", "Otros": "📦" };
+const VAC_SUGERIDA = {
+  "Documentos": ["Identificaciones (INE)", "Pasaportes (si salen del país)", "Reservaciones de hotel y vuelos", "Tarjetas y algo de efectivo", "Credencial del seguro médico", "Licencia de manejo"],
+  "Ropa": ["Ropa para cada día", "Pijamas", "Ropa interior y calcetines", "Suéter o chamarra", "Zapatos cómodos", "Sandalias"],
+  "Niña": ["Ropa extra de la niña", "Su peluche o cobija favorita", "Juguetes y libros para el camino", "Snacks y botella de agua", "Toallitas húmedas", "Silla para el auto"],
+  "Aseo personal": ["Cepillos y pasta de dientes", "Shampoo y jabón", "Desodorante", "Peine, cepillo y ligas"],
+  "Botiquín": ["Medicinas de cada quien", "Paracetamol infantil", "Termómetro", "Curitas", "Repelente de mosquitos"],
+  "Electrónicos": ["Cargadores de celular", "Batería portátil", "Audífonos", "Tablet con películas descargadas"],
+  "Playa y paseo": ["Trajes de baño", "Bloqueador solar", "Lentes de sol y gorras", "Toallas de playa"],
+  "Antes de salir de casa": ["Sacar la basura", "Vaciar lo que se eche a perder del refri", "Encargar las plantas", "Cerrar el gas y las llaves de agua", "Desconectar aparatos", "Cerrar ventanas y puertas con llave"],
+};
+let vacOcultar = false;
+const cfg = () => S.casa_config[0] || {};
+function vacResumen() {
+  const all = S.casa_vacaciones, done = all.filter(i => i.hecho).length;
+  const f = cfg().viaje_fecha, dias = f ? daysBetween(TODAY, parse(f)) : null;
+  return { total: all.length, done, falta: all.length - done, dias, destino: (cfg().viaje_destino || "").trim() };
 }
-const tomasDe = id => S.casa_tomas.filter(t => t.medicina_id === id).sort((a, b) => a.dada_en.localeCompare(b.dada_en));
-function medEstado(m) {
-  const ts = tomasDe(m.id), last = ts.length ? new Date(ts[ts.length - 1].dada_en) : null;
-  const terminada = !m.activa || (m.fin && m.fin < iso(TODAY));
-  if (terminada) return { last, terminada: true, txt: "Terminada", cls: "p-both" };
-  if (!m.cada_horas) return { last, txt: "Solo si la necesita", cls: "p-both" };
-  const next = last ? new Date(+last + Number(m.cada_horas) * 3600000) : new Date(m.inicio), diff = next - Date.now();
-  if (diff > 0) return { last, next, diff, txt: `Siguiente ${fmtHora(next)} · en ${fmtDur(diff)}`, cls: diff < 30 * 60000 ? "p-warn" : "p-ok" };
-  return { last, next, diff, txt: `Le tocaba a las ${fmtHora(next)} · hace ${fmtDur(diff)}`, cls: "p-bad", tarde: true };
+function vacCardInicio() {
+  const r = vacResumen();
+  if (!r.total && r.dias === null) return "";
+  if (r.dias !== null && r.dias < 0 && !r.falta) return "";
+  return `<section class="card"><div class="tile-head"><h3><i style="background:var(--c-vac)"></i>Vacaciones${r.destino ? ": " + esc(r.destino) : ""}</h3><button class="link" data-go="vacaciones">Ver lista</button></div>
+    <div class="row between"><span>${r.dias === null ? "" : r.dias > 0 ? `Faltan <b>${r.dias}</b> ${r.dias === 1 ? "día" : "días"}` : r.dias === 0 ? "<b>¡Hoy salen!</b>" : "Ya están de viaje"}</span><span class="pill ${r.falta ? "p-warn" : "p-ok"}">${r.done} de ${r.total} listos</span></div>
+    <div class="bar-p"><i style="width:${r.total ? r.done / r.total * 100 : 0}%;background:var(--c-vac)"></i></div></section>`;
 }
-function medCardInicio() {
-  const act = S.casa_medicinas.filter(m => !medEstado(m).terminada);
-  if (!act.length) return "";
-  return `<section class="card"><div class="tile-head"><h3><i style="background:var(--c-salud)"></i>Medicinas de ${esc(ninaO("la niña"))}</h3><button class="link" data-go="salud">Ver</button></div>
-    ${act.map(m => { const st = medEstado(m); return `<div class="row between" style="padding:6px 0;flex-wrap:nowrap"><span style="min-width:0"><b>${esc(m.nombre)}</b>${m.dosis ? ` <span class="muted small">${esc(m.dosis)}</span>` : ""}</span><span class="pill ${st.cls}">${st.next ? (st.tarde ? "¡Ya toca!" : fmtHora(st.next)) : "Si la necesita"}</span></div>`; }).join("")}</section>`;
-}
-let medFormOpen = false, medCada = "8", medDias = "7";
-const cadaLabel = h => { h = Number(h); return h >= 24 && h % 24 === 0 ? (h === 24 ? "cada 24 h" : `cada ${h / 24} días`) : `cada ${h} h`; };
-function vSalud() {
-  const meds = S.casa_medicinas.slice().sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const act = meds.filter(m => !medEstado(m).terminada), fin = meds.filter(m => medEstado(m).terminada);
-  const tarde = act.filter(m => medEstado(m).tarde).length;
+function vVacaciones() {
+  const r = vacResumen(), pct = r.total ? Math.round(r.done / r.total * 100) : 0;
+  const titulo = r.total && !r.falta ? "¡Todo listo! 🎉" : r.dias === null ? "Lista de viaje" : r.dias > 1 ? `Faltan ${r.dias} días` : r.dias === 1 ? "¡Mañana se van!" : r.dias === 0 ? "¡Hoy salen!" : "¡Buen viaje!";
+  const lead = r.total ? `${r.done} de ${r.total} cosas listas${r.falta ? `, faltan ${r.falta}` : ""}.` : "Arma la lista de lo que necesitan llevar y palomeen juntos.";
+  const cats = VAC_CATS.concat([...new Set(S.casa_vacaciones.map(i => i.categoria))].filter(c => !VAC_CATS.includes(c)));
+  const grupos = cats.map(c => { const it = S.casa_vacaciones.filter(i => i.categoria === c).sort((a, b) => a.created_at.localeCompare(b.created_at)); return [c, it]; }).filter(([, it]) => it.length);
   const n = nina();
-  const card = m => { const st = medEstado(m), ts = tomasDe(m.id), hoy = ts.filter(t => iso(new Date(t.dada_en)) === iso(TODAY));
-    return `<article class="card med ${st.tarde ? "late" : ""}">
-      <div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><div style="min-width:0"><h3 style="font-size:1.2rem">💊 ${esc(m.nombre)}</h3>
-        <div class="muted small">${[m.dosis, m.cada_horas ? cadaLabel(m.cada_horas) : "según necesidad", m.fin ? `hasta el ${fmtShort(parse(m.fin))}` : ""].filter(Boolean).map(esc).join(" · ")}</div></div>
-        <button class="x" data-del="casa_medicinas:${m.id}" aria-label="Borrar medicina">×</button></div>
-      ${m.notas ? `<div class="small" style="margin-top:6px">📝 ${esc(m.notas)}</div>` : ""}
-      ${st.terminada ? "" : `<div style="margin-top:10px"><span class="pill ${st.cls}">${esc(st.txt)}</span></div>`}
-      <div class="small muted" style="margin-top:8px">${st.last ? `Última: ${cap(fmtRel(st.last))} · ${esc(nameOf(ts[ts.length - 1].dada_por))}` : "Aún no se registra ninguna toma."}${hoy.length ? ` · ${hoy.length} hoy` : ""}</div>
-      <div class="row" style="margin-top:12px">${st.terminada ? `<button class="btn soft sm" data-medon="${m.id}">Reactivar</button>` : `<button class="btn" data-dar="${m.id}">Ya se la di</button><button class="btn soft sm" data-medoff="${m.id}">Terminar tratamiento</button>`}</div>
-    </article>`; };
-  const hist = S.casa_tomas.slice().sort((a, b) => b.dada_en.localeCompare(a.dada_en)).slice(0, 25);
-  const medName = id => (S.casa_medicinas.find(m => m.id === id) || {}).nombre || "Medicina";
-  return hero("salud", n ? `Salud de ${n}` : "Salud de la niña", tarde ? `${tarde === 1 ? "1 medicina" : tarde + " medicinas"} por dar` : act.length ? "Medicinas al día" : "Sin medicinas", act.length ? "Marca cada toma y los dos ven a qué hora le toca la siguiente." : "Agrega una medicina cuando la necesite y les avisamos a su hora.") + `<main class="gut"><div class="wrap pull stack">
-    ${!n ? `<div class="card small">¿Cómo se llama tu hija? Ponlo en <button class="link" id="openSheet2">Ajustes</button> y la app la llamará por su nombre.</div>` : ""}
-    ${act.map(card).join("") || `<section class="card empty">No hay tratamientos activos.</section>`}
-    ${medFormOpen ? `<form class="card addform" id="medForm"><h3>Nueva medicina</h3>
-      <div class="field"><label for="mNombre">Medicina</label><input type="text" id="mNombre" placeholder="Ej. Amoxicilina" required autocomplete="off"></div>
-      <div class="two"><div class="field"><label for="mDosis">Dosis</label><input type="text" id="mDosis" placeholder="Ej. 5 ml"></div>
-        <div class="field"><label for="mCada">Cada cuánto</label><select id="mCada">${[["", "Si la necesita"], ["4", "Cada 4 h"], ["6", "Cada 6 h"], ["8", "Cada 8 h"], ["12", "Cada 12 h"], ["24", "Cada 24 h"], ["otra", "Otro…"]].map(([v, l]) => `<option value="${v}" ${v === medCada ? "selected" : ""}>${l}</option>`).join("")}</select></div></div>
-      <div class="field" id="mCadaOtra" ${medCada === "otra" ? "" : "hidden"}><label for="mCadaN">Dar cada</label><div class="two"><input type="number" id="mCadaN" min="0.5" step="0.5" value="3" inputmode="decimal" style="background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;width:100%"><select id="mCadaU" aria-label="Unidad"><option value="1">horas</option><option value="24">días</option></select></div></div>
-      <div class="two"><div class="field"><label for="mHora">Primera toma (hoy)</label><input type="time" id="mHora" value="${pad(new Date().getHours())}:${pad(new Date().getMinutes())}"></div>
-        <div class="field"><label for="mDias">Días de tratamiento</label><select id="mDias"><option value="" ${medDias === "" ? "selected" : ""}>Sin fecha fin</option>${[3, 5, 7, 10, 14].map(d => `<option value="${d}" ${String(d) === medDias ? "selected" : ""}>${d} días</option>`).join("")}<option value="otra" ${medDias === "otra" ? "selected" : ""}>Otro…</option></select></div></div>
-      <div class="field" id="mDiasOtra" ${medDias === "otra" ? "" : "hidden"}><label for="mDiasN">¿Cuántos días?</label><input type="number" id="mDiasN" min="1" max="365" value="21" inputmode="numeric" style="background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;width:100%"></div>
-      <div class="field"><label for="mNotas">Notas</label><input type="text" id="mNotas" placeholder="Ej. con alimento, agitar antes"></div>
-      <label class="check" style="border:0;padding:4px 0"><input type="checkbox" id="mYa" checked><span class="t">Ya se le dio la primera toma</span></label>
-      <label class="check" style="border:0;padding:4px 0"><input type="checkbox" id="mAvisar" checked><span class="t">Avisarnos a la hora de cada toma</span></label>
-      <div class="row"><button class="btn">Guardar medicina</button><button class="btn soft" type="button" id="medCancel">Cancelar</button></div>
-    </form>` : `<button class="btn wide" id="medNew">+ Agregar medicina</button>`}
-    <p class="small muted" style="margin:0 4px">Sigue siempre la indicación de su pediatra. La app solo ayuda a recordar horarios.</p>
-    ${hist.length ? `<div class="sec-title"><h2>Historial</h2><p>Últimas tomas</p></div><section class="card">${hist.map(t => { const d = new Date(t.dada_en); return `<div class="row between" style="padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap"><span style="min-width:0"><b>${esc(medName(t.medicina_id))}</b><br><span class="small muted">${cap(fmtRel(d))} · ${esc(nameOf(t.dada_por))}</span></span><button class="x" data-del="casa_tomas:${t.id}" aria-label="Borrar toma">×</button></div>`; }).join("")}</section>` : ""}
-    ${fin.length ? `<div class="sec-title"><h2>Terminadas</h2></div>${fin.map(card).join("")}` : ""}
+  const item = i => `<label class="check ${i.hecho ? "done" : ""}"><input type="checkbox" data-vac="${i.id}" ${i.hecho ? "checked" : ""}><span class="t">${esc(i.texto)}</span><button class="x" data-del="casa_vacaciones:${i.id}" aria-label="Borrar">×</button></label>`;
+  return hero("vacaciones", r.destino ? `Vacaciones · ${r.destino}` : "Vacaciones", titulo, lead) + `<main class="gut"><div class="wrap pull stack">
+    ${r.total ? `<section class="card"><div class="row between"><b style="font-family:var(--f-display);font-size:1.6rem">${pct}%</b><span class="muted small">${r.done} de ${r.total} listos</span></div><div class="bar-p" style="height:12px"><i style="width:${pct}%;background:var(--sec)"></i></div></section>` : ""}
+    <form class="card addform" id="viajeForm"><div class="label">El viaje</div>
+      <div class="two"><input type="text" id="vDestino" placeholder="¿A dónde van?" value="${esc(r.destino)}" autocomplete="off"><input type="date" id="vFecha" value="${esc(cfg().viaje_fecha || "")}" aria-label="Fecha de salida"></div>
+      <button class="btn soft sm" style="justify-self:start">Guardar viaje</button></form>
+    <form class="card addform" id="vacForm">
+      <input type="text" id="vacText" placeholder="Agregar a la lista… ej. Cargador de la cámara" autocomplete="off" enterkeyhint="done">
+      <div class="two"><select id="vacCat" aria-label="Categoría">${VAC_CATS.map(c => `<option>${c}</option>`).join("")}</select><button class="btn">Agregar</button></div>
+    </form>
+    ${r.total ? `<div class="filter"><button id="vacToggle" aria-pressed="${vacOcultar}">${vacOcultar ? "Mostrar todo" : "Ocultar lo que ya está listo"}</button></div>` : ""}
+    ${grupos.length ? grupos.map(([c, it]) => { const d = it.filter(i => i.hecho).length, vis = vacOcultar ? it.filter(i => !i.hecho) : it;
+      return `<section class="card"><div class="row between"><h3>${VAC_EMOJI[c] || "📦"} ${esc(c === "Niña" && n ? n : c)}</h3><span class="pill ${d === it.length ? "p-ok" : "p-both"}">${d}/${it.length}</span></div>
+        ${vis.length ? vis.map(item).join("") : `<div class="empty">✔ Todo listo en esta parte.</div>`}</section>`; }).join("")
+      : `<section class="card stack"><div class="empty" style="padding:0">La lista está vacía. Empiecen con una lista sugerida (después pueden quitar o agregar cosas) o agreguen sus propias cosas arriba.</div><button class="btn" id="vacSugerida">Usar lista sugerida</button></section>`}
+    ${r.total ? `<section class="card stack"><div class="label">Para el siguiente viaje</div>
+      <div class="row"><button class="btn soft sm" id="vacReset">Desmarcar todo</button><button class="btn soft sm" id="vacSugerida">Agregar lo sugerido que falte</button><button class="link" id="vacBorrar" style="color:var(--bad)">Borrar la lista</button></div></section>` : ""}
   </div></main>`;
 }
-function fmtRel(d) {
-  const dd = new Date(d); dd.setHours(0, 0, 0, 0);
-  const k = daysBetween(dd, TODAY), dia = k === 0 ? "hoy" : k === 1 ? "ayer" : d.toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" });
-  return `${dia} ${fmtHora(d)}`;
+async function vacSugerida() {
+  const have = new Set(S.casa_vacaciones.map(i => i.texto.toLowerCase()));
+  const rows = [];
+  Object.entries(VAC_SUGERIDA).forEach(([c, xs]) => xs.forEach(t => { if (!have.has(t.toLowerCase())) rows.push({ household_id: S.hid, texto: t, categoria: c, hecho: false }); }));
+  if (!rows.length) return toast("Ya tienen todo lo sugerido");
+  try { const out = await api.insertMany("casa_vacaciones", rows); S.casa_vacaciones = S.casa_vacaciones.concat(out); render(); toast(`${rows.length} cosas agregadas a la lista`); }
+  catch (e) { toast("No se pudo agregar la lista"); loadAll(); }
 }
 
 /* ---------- notificaciones ---------- */
@@ -649,7 +650,7 @@ function openSheet() {
       <div class="field"><label>Colores de la app</label>${temaPicker()}</div>
       <div class="field"><label for="ninaName">Nombre de tu hija</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="ninaName" placeholder="Ej. Sofía" value="${esc(nina())}"><button class="btn sm" id="saveNina" style="background:var(--ink);color:var(--bg)">Guardar</button></div></div>
       <div class="field"><label>Avisos en este teléfono</label>
-        <div class="small muted">Medicinas a su hora, eventos de hoy y mañana, tus tareas del día y mantenimiento pendiente (resumen a las 8:00).</div>
+        <div class="small muted">Resumen a las 8:00: eventos de hoy y mañana, tus tareas del día, pendientes de la casa y cuenta regresiva de las vacaciones.</div>
         <div class="row">${pushOn ? `<span class="pill p-ok">Activados</span><button class="btn soft sm" id="pushTest" style="background:var(--sunk);color:var(--ink)">Probar</button><button class="link" id="pushOff" style="color:var(--bad)">Desactivar</button>` : `<button class="btn sm" id="pushOn" style="background:var(--c-inicio);color:#fff">🔔 Activar avisos</button>`}</div></div>
       <div class="field"><label for="myName">Tu nombre en la app</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="myName" value="${esc(m ? m.display_name : "")}"><button class="btn sm" id="saveName" style="background:var(--ink);color:var(--bg)">Guardar</button></div></div>
       ${api.kind === "supa" && h && h.code ? `<div class="field"><label>Código para invitar a tu esposa</label><div class="code">${esc(h.code)}</div>
@@ -708,7 +709,7 @@ function render() {
   else if (S.screen === "auth") { html = vAuth(); cls = "v-inicio"; }
   else if (S.screen === "hogar") { html = vHogar(); cls = "v-inicio"; }
   else if (S.screen === "newpass") { html = vNewPass(); cls = "v-inicio"; }
-  else { html = { inicio: vInicio, comida: vComida, super: vSuper, agenda: vAgenda, salud: vSalud, casa: vCasa }[view](); cls = "v-" + view; }
+  else { html = { inicio: vInicio, comida: vComida, super: vSuper, agenda: vAgenda, vacaciones: vVacaciones, casa: vCasa }[view](); cls = "v-" + view; }
   if (api && api.kind === "demo" && S.screen === "app") html = `<div class="demo-banner">Modo demo: datos de ejemplo guardados solo en este teléfono</div>` + html;
   document.body.className = cls;
   app.innerHTML = html;
@@ -738,10 +739,7 @@ document.addEventListener("click", async e => {
   if (d.emoji) { evEmoji = evEmoji === d.emoji ? null : d.emoji; return render(); }
   if (d.auth) { authTab = d.auth; authMsg = ""; return render(); }
   if (d.chip) { const [k, v] = d.chip.split(":"), a = S.sel[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); ls.set("casa-sel", S.sel); return render(); }
-  if (d.dar) return add("casa_tomas", { medicina_id: d.dar, dada_en: new Date().toISOString(), dada_por: S.user.id }, "Toma registrada");
-  if (d.medoff) return patch("casa_medicinas", d.medoff, { activa: false }, "Tratamiento terminado");
-  if (d.medon) return patch("casa_medicinas", d.medon, { activa: true, fin: null }, "Tratamiento reactivado");
-  if (d.del) { e.preventDefault(); const [t, id] = d.del.split(":"); if (t === "casa_medicinas") S.casa_tomas = S.casa_tomas.filter(x => x.medicina_id !== id); return del(t, id); }
+  if (d.del) { e.preventDefault(); const [t, id] = d.del.split(":"); return del(t, id); }
   if (d.who) { whoFilter = d.who; return render(); }
   if (d.day) { calSel = d.day; const dd = parse(d.day); if (dd.getMonth() !== calMonth.getMonth()) calMonth = new Date(dd.getFullYear(), dd.getMonth(), 1); return render(); }
   if (d.mtdone) { const m = S.casa_mantenimiento.find(x => x.id === d.mtdone); return m && unaVez(m) ? patch("casa_mantenimiento", m.id, { completada_en: iso(TODAY), ultima: iso(TODAY) }, "¡Listo! Tarea terminada") : patch("casa_mantenimiento", d.mtdone, { ultima: iso(TODAY) }, "Listo, se programó la siguiente"); }
@@ -755,13 +753,15 @@ document.addEventListener("click", async e => {
     case "lunchSuper": return addToSuper(LUNCHES[lunchIdx].shop);
     case "clearOk": S.casa_super.filter(i => i.comprado).forEach(i => del("casa_super", i.id)); return toast("Comprados quitados de la lista");
     case "prevM": case "nextM": calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (b.id === "prevM" ? -1 : 1), 1); return render();
+    case "vacToggle": vacOcultar = !vacOcultar; return render();
+    case "vacSugerida": return vacSugerida();
+    case "vacReset": if (!confirm("¿Desmarcar todo para empezar un viaje nuevo?")) return; S.casa_vacaciones.forEach(i => i.hecho = false); render(); return write(() => api.updateWhere("casa_vacaciones", S.hid, { hecho: false }), "Lista lista para el siguiente viaje");
+    case "vacBorrar": if (!confirm("¿Borrar toda la lista de vacaciones?")) return; S.casa_vacaciones = []; render(); return write(() => api.removeWhere("casa_vacaciones", S.hid), "Lista borrada");
     case "openSheet": case "openSheet2": await refreshPushState(); return openSheet();
     case "saveNina": { const n = $("#ninaName").value.trim(); S.casa_config = [Object.assign({ household_id: S.hid }, S.casa_config[0], { nina_nombre: n || null })]; closeSheet(); render(); return write(() => api.saveConfig(S.hid, { nina_nombre: n || null }), "Nombre guardado"); }
     case "pushOn": return enablePush();
     case "pushOff": return disablePush();
     case "pushTest": try { await api.testPush(); toast("Enviado: debe llegarte en unos segundos"); } catch (err) { toast("No se pudo enviar la prueba"); } return;
-    case "medNew": medFormOpen = true; render(); return $("#mNombre") && $("#mNombre").focus();
-    case "medCancel": medFormOpen = false; return render();
     case "nextTema": { const ks = Object.keys(TEMAS), n = ks[(ks.indexOf(temaActual()) + 1) % ks.length]; setTema(n); return toast("Paleta " + TEMAS[n][0].toLowerCase()); }
     case "saveName": { const n = $("#myName").value.trim(); if (!n) return; const m = me(); if (m) m.display_name = n; closeSheet(); render(); return write(() => api.setMyName(S.hid, S.user.id, n), "Nombre guardado"); }
     case "copyCode": { const c = S.households.find(x => x.id === S.hid).code; try { await navigator.clipboard.writeText(c); toast("Código copiado"); } catch (err) { toast("Código: " + c); } return; }
@@ -779,9 +779,8 @@ document.addEventListener("click", async e => {
 document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset.done) return patch("casa_tareas", t.dataset.done, { hecho_semana: t.checked ? wkKey() : null });
+  if (t.dataset.vac) return patch("casa_vacaciones", t.dataset.vac, { hecho: t.checked });
   if (t.dataset.sup) return patch("casa_super", t.dataset.sup, { comprado: t.checked });
-  if (t.id === "mCada") { medCada = t.value; $("#mCadaOtra").hidden = medCada !== "otra"; return; }
-  if (t.id === "mDias") { medDias = t.value; $("#mDiasOtra").hidden = medDias !== "otra"; return; }
   if (t.id === "meFreq") { editTipo = t.value; $("#meOtra").hidden = editTipo !== "otra"; $("#meFechaLbl").textContent = editTipo === "una" ? "¿Para cuándo?" : "¿Cuándo toca la próxima vez?"; return; }
   if (t.id === "mtFreq") { mtTipo = t.value; $("#mtOtra").hidden = mtTipo !== "otra"; $("#mtFechaLbl").textContent = mtTipo === "una" ? "¿Para cuándo?" : "¿Cuándo toca la primera vez?"; return; }
   if (t.id === "hSel") { ls.set("casa-hogar", t.value); location.reload(); }
@@ -792,18 +791,11 @@ document.addEventListener("submit", async e => {
   if (f === "supForm") { const v = val("supText"); if (!v) return; clear("supText"); return add("casa_super", { texto: v, pasillo: $("#supCat").value, comprado: false }); }
   if (f === "wkForm") { const v = val("wkText"); if (!v) return; clear("wkText"); return add("casa_tareas", { dia: +$("#wkDay").value, texto: v, asignado: $("#wkWho").value || null }, "Actividad asignada"); }
   if (f === "evForm") { const v = val("evText"), dt = $("#evDate").value; if (!v || !dt) return; clear("evText"); calSel = dt; const em = evEmoji; evEmoji = null; return add("casa_eventos", { fecha: dt, hora: $("#evTime").value || null, texto: v, tipo: $("#evCat").value, emoji: em }, "Evento agregado"); }
-  if (f === "medForm") {
-    const nombre = val("mNombre"); if (!nombre) return;
-    const [hh, mm] = ($("#mHora").value || "").split(":").map(Number), ini = new Date(); if (!isNaN(hh)) ini.setHours(hh, mm || 0, 0, 0);
-    let cada = $("#mCada").value, dias = $("#mDias").value;
-    if (cada === "otra") { const h = Math.round((+$("#mCadaN").value || 0) * +$("#mCadaU").value * 100) / 100; if (!(h > 0 && h <= 168)) return toast("Elige entre media hora y 7 días"); cada = String(h); }
-    dias = dias === "otra" ? Math.max(1, Math.min(365, Math.round(+$("#mDiasN").value || 1))) : +dias;
-    medCada = "8"; medDias = "7";
-    medFormOpen = false;
-    const mid = uuid(), ya = $("#mYa").checked;
-    await add("casa_medicinas", { id: mid, nombre, dosis: val("mDosis") || null, cada_horas: cada ? +cada : null, inicio: ini.toISOString(), fin: dias ? iso(addDays(TODAY, dias - 1)) : null, notas: val("mNotas") || null, activa: true, avisar: $("#mAvisar").checked }, "Medicina agregada");
-    if (ya && S.casa_medicinas.some(m => m.id === mid)) add("casa_tomas", { medicina_id: mid, dada_en: ini.toISOString(), dada_por: S.user.id });
-    return;
+  if (f === "vacForm") { const v = val("vacText"); if (!v) return; clear("vacText"); return add("casa_vacaciones", { texto: v, categoria: $("#vacCat").value, hecho: false }); }
+  if (f === "viajeForm") {
+    const p = { viaje_destino: val("vDestino") || null, viaje_fecha: $("#vFecha").value || null };
+    S.casa_config = [Object.assign({ household_id: S.hid }, cfg(), p)]; render();
+    return write(() => api.saveConfig(S.hid, p), "Viaje guardado");
   }
   if (f === "mtEditForm") {
     const id = e.target.dataset.id, texto = val("meText"); if (!texto) return;
@@ -859,7 +851,7 @@ function addToSuper(items) {
 
 /* ---------- arranque ---------- */
 genMenus();
-setInterval(() => { if (S.screen === "app" && !document.hidden && (view === "salud" || view === "inicio") && !(document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName))) render(); }, 60000);
+setInterval(() => { if (S.screen === "app" && !document.hidden && (view === "vacaciones" || view === "inicio") && !(document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName))) render(); }, 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.go && VIEWS.includes(e.data.go)) go(e.data.go); });
 render();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
