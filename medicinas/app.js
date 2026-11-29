@@ -366,7 +366,7 @@ function showAlarm(list) {
       <div class="dose-name">${FORM_ICON[d.med.form] || "💊"} ${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
       <div class="muted small">${d.time} · ${doseText(d.med)}${d.med.food ? " · " + esc(d.med.food) : ""}</div>
       <div class="btn-row">
-        <button class="btn" data-alarm="take" data-key="${esc(d.key)}">✓ Tomada</button>
+        <button class="btn" data-alarm="take" data-key="${esc(d.key)}">✓ Marcar tomada</button>
         <button class="btn warn" data-alarm="snooze" data-key="${esc(d.key)}">⏱ ${state.settings.snoozeMin} min</button>
         <button class="btn ghost" data-alarm="skip" data-key="${esc(d.key)}">Omitir</button>
       </div>
@@ -471,7 +471,7 @@ function renderToday() {
       ${overdue.map(d => `
         <div class="overdue-row">
           <span><b>${d.time}</b> · ${esc(whoPrefix(d.med))}${esc(d.med.name)}</span>
-          <button class="btn small" data-quick="${esc(d.key)}">✓ Tomada</button>
+          <button class="btn small" data-quick="${esc(d.key)}">✓ Marcar tomada</button>
         </div>`).join("")}
     </div>` : "";
 
