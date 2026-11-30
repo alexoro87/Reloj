@@ -127,7 +127,7 @@ function demoSeed() {
       .map(([d, t, a]) => r({ dia: d, texto: t, asignado: a, hecho_semana: null })),
     casa_eventos: [r({ fecha: ym(5), hora: "18:00", texto: "Junta de padres", tipo: "escuela", emoji: "📚" }), r({ fecha: iso(addDays(TODAY, 2)), hora: null, texto: "Cena con los abuelos", tipo: "familia" }),
       r({ fecha: iso(addDays(TODAY, 6)), hora: "16:00", texto: "Cumpleaños de la prima", tipo: "cumple", emoji: "🎈" }), r({ fecha: iso(addDays(TODAY, 11)), hora: "09:00", texto: "Festival escolar", tipo: "escuela", emoji: "🎵" }),
-      r({ fecha: ym(20), hora: "10:30", texto: "Pediatra", tipo: "salud", emoji: "💉" })],
+      r({ fecha: ym(20), hora: "10:30", texto: "Pediatra", tipo: "salud", emoji: "💉" }), r({ fecha: iso(addDays(TODAY, 12)), fecha_fin: iso(addDays(TODAY, 16)), hora: null, texto: "Viaje a Mazatlán", tipo: "familia", emoji: "🏖️" })],
     casa_mantenimiento: [["Cambiar filtro del purificador", "Cocina", 90, -97], ["Limpiar campana de la estufa", "Cocina", 30, -24], ["Limpiar filtro del minisplit", "Recámaras", 60, -63],
       ["Revisar detectores de humo", "General", 180, -40], ["Fumigación", "General", 180, -150]]
       .map(([t, a, f, d]) => r({ texto: t, area: a, frecuencia_dias: f, ultima: iso(addDays(TODAY, d)) }))
@@ -326,10 +326,19 @@ let evEmoji = null;
 const PASILLOS = ["Frutas y verduras", "Carnes", "Lácteos", "Despensa", "Limpieza", "Otro"];
 const greet = () => { const h = new Date().getHours(); return h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches"; };
 
+const evFin = e => e.fecha_fin && e.fecha_fin > e.fecha ? e.fecha_fin : e.fecha;
+const evMultiDia = e => evFin(e) !== e.fecha;
+let evMulti = false;
+function evCuando(e) {
+  const d = parse(e.fecha);
+  if (!evMultiDia(e)) return cap(d.toLocaleDateString("es-MX", { weekday: "long" })) + (e.hora ? " · " + esc(String(e.hora).slice(0, 5)) : "");
+  const f = parse(evFin(e)), n = daysBetween(d, f) + 1;
+  return `Del ${fmtShort(d)} al ${fmtShort(f)} · ${n} días${e.hora ? " · " + esc(String(e.hora).slice(0, 5)) : ""}`;
+}
 function evRow(e) {
   const d = parse(e.fecha);
   return `<div class="ev t-${esc(e.tipo)}"><div class="date"><b>${d.getDate()}</b><span>${d.toLocaleDateString("es-MX", { month: "short" }).replace(".", "")}</span></div>
-    <span class="emo" aria-hidden="true">${esc(emojiOf(e))}</span><div class="t"><b>${esc(e.texto)}</b><div class="when">${cap(d.toLocaleDateString("es-MX", { weekday: "long" }))}${e.hora ? " · " + esc(String(e.hora).slice(0, 5)) : ""} · ${CATS[e.tipo] || ""}</div></div>
+    <span class="emo" aria-hidden="true">${esc(emojiOf(e))}</span><div class="t"><b>${esc(e.texto)}</b><div class="when">${evCuando(e)} · ${CATS[e.tipo] || ""}</div></div>
     <button class="x" data-del="casa_eventos:${e.id}" aria-label="Borrar evento">×</button></div>`;
 }
 function taskRow(t, withDel) {
@@ -338,7 +347,7 @@ function taskRow(t, withDel) {
 
 function vInicio() {
   const dIdx = (TODAY.getDay() + 6) % 7, hoy = S.casa_tareas.filter(t => t.dia === dIdx), pend = hoy.filter(t => !isDone(t)).length;
-  const prox = S.casa_eventos.filter(e => e.fecha >= iso(TODAY)).sort((a, b) => (a.fecha + (a.hora || "")).localeCompare(b.fecha + (b.hora || ""))).slice(0, 3);
+  const prox = S.casa_eventos.filter(e => evFin(e) >= iso(TODAY)).sort((a, b) => (a.fecha + (a.hora || "")).localeCompare(b.fecha + (b.hora || ""))).slice(0, 3);
   const mt = S.casa_mantenimiento.filter(mPend).map(m => ({ m, s: mStatus(m) })).filter(x => x.s.diff <= 14).sort((a, b) => a.s.diff - b.s.diff);
   const sup = S.casa_super.filter(i => !i.comprado), L = LUNCHES[lunchIdx], m = me();
   return hero("inicio", fmtLong(TODAY), `${greet()}${m && m.display_name ? ", " + esc(m.display_name) : ""}`, pend ? `Hoy quedan ${pend} ${pend === 1 ? "pendiente" : "pendientes"} en casa.` : "Lo de hoy ya está hecho.") + `
@@ -437,10 +446,11 @@ function vAgenda() {
 function vMes(tabs) {
   const y = calMonth.getFullYear(), m = calMonth.getMonth(), start = monday(new Date(y, m, 1)), cells = [];
   for (let i = 0; i < 42; i++) { const d = addDays(start, i); if (i >= 35 && d.getMonth() !== m) break; cells.push(d); }
-  const byDay = {}; S.casa_eventos.forEach(e => (byDay[e.fecha] = byDay[e.fecha] || []).push(e));
+  const byDay = {}; S.casa_eventos.forEach(e => { let d = parse(e.fecha); const fin = evFin(e); for (let i = 0; i < 400 && iso(d) <= fin; i++, d = addDays(d, 1)) (byDay[iso(d)] = byDay[iso(d)] || []).push(e); });
   const sortEv = (a, b) => (a.fecha + (a.hora || "")).localeCompare(b.fecha + (b.hora || ""));
   const selEv = (byDay[calSel] || []).slice().sort(sortEv);
-  const monthEv = S.casa_eventos.filter(e => e.fecha.startsWith(y + "-" + pad(m + 1))).sort(sortEv);
+  const mIni = iso(new Date(y, m, 1)), mFin = iso(new Date(y, m + 1, 0));
+  const monthEv = S.casa_eventos.filter(e => e.fecha <= mFin && evFin(e) >= mIni).sort(sortEv);
   return hero("agenda", "Calendario familiar", cap(calMonth.toLocaleDateString("es-MX", { month: "long" })), `${monthEv.length} ${monthEv.length === 1 ? "evento" : "eventos"} este mes.`) + `<main class="gut"><div class="wrap pull stack">${tabs}
     <section class="card">
       <div class="cal-head"><button class="x" id="prevM" aria-label="Mes anterior">‹</button><h3>${cap(calMonth.toLocaleDateString("es-MX", { month: "long", year: "numeric" }).replace(" de ", " "))}</h3><button class="x" id="nextM" aria-label="Mes siguiente">›</button></div>
@@ -454,7 +464,10 @@ function vMes(tabs) {
       ${selEv.length ? selEv.map(evRow).join("") : `<div class="empty">Sin eventos este día.</div>`}
       <form class="addform" id="evForm" style="margin-top:10px">
         <input type="text" id="evText" placeholder="Reunión, cita, cumpleaños…" autocomplete="off" enterkeyhint="done">
-        <div class="two"><input type="date" id="evDate" value="${calSel}" aria-label="Fecha"><input type="time" id="evTime" aria-label="Hora"></div>
+        <div class="seg" role="tablist" style="box-shadow:none;background:var(--sunk)"><button type="button" role="tab" data-evmulti="0" aria-selected="${!evMulti}">Un solo día</button><button type="button" role="tab" data-evmulti="1" aria-selected="${evMulti}">Varios días</button></div>
+        ${evMulti
+          ? `<div class="two"><div class="field"><label for="evDate">Empieza</label><input type="date" id="evDate" value="${calSel}"></div><div class="field"><label for="evFin">Termina</label><input type="date" id="evFin" value="${iso(addDays(parse(calSel), 2))}" min="${calSel}"></div></div>`
+          : `<div class="two"><input type="date" id="evDate" value="${calSel}" aria-label="Fecha"><input type="time" id="evTime" aria-label="Hora"></div>`}
         <div class="field"><label>Emoji${evEmoji ? "" : " (automático según el tipo)"}</label><div class="emojis" role="group" aria-label="Emoji del evento">${EMOJIS.map(x => `<button type="button" class="emo-btn" data-emoji="${x}" aria-pressed="${evEmoji === x}">${x}</button>`).join("")}</div></div>
         <div class="two"><select id="evCat" aria-label="Tipo">${Object.entries(CATS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><button class="btn">Agregar</button></div>
       </form>
@@ -736,6 +749,7 @@ document.addEventListener("click", async e => {
   if (d.go) { e.preventDefault(); return go(d.go, d.sub); }
   if (d.sub) { sub[view] = d.sub; return render(); }
   if (d.tema) return setTema(d.tema);
+  if (d.evmulti) { evMulti = d.evmulti === "1"; return render(); }
   if (d.emoji) { evEmoji = evEmoji === d.emoji ? null : d.emoji; return render(); }
   if (d.auth) { authTab = d.auth; authMsg = ""; return render(); }
   if (d.chip) { const [k, v] = d.chip.split(":"), a = S.sel[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); ls.set("casa-sel", S.sel); return render(); }
@@ -790,7 +804,13 @@ document.addEventListener("submit", async e => {
   const f = e.target.id, val = id => $("#" + id).value.trim(), clear = id => { $("#" + id).value = ""; };
   if (f === "supForm") { const v = val("supText"); if (!v) return; clear("supText"); return add("casa_super", { texto: v, pasillo: $("#supCat").value, comprado: false }); }
   if (f === "wkForm") { const v = val("wkText"); if (!v) return; clear("wkText"); return add("casa_tareas", { dia: +$("#wkDay").value, texto: v, asignado: $("#wkWho").value || null }, "Actividad asignada"); }
-  if (f === "evForm") { const v = val("evText"), dt = $("#evDate").value; if (!v || !dt) return; clear("evText"); calSel = dt; const em = evEmoji; evEmoji = null; return add("casa_eventos", { fecha: dt, hora: $("#evTime").value || null, texto: v, tipo: $("#evCat").value, emoji: em }, "Evento agregado"); }
+  if (f === "evForm") {
+    const v = val("evText"), dt = $("#evDate").value; if (!v || !dt) return;
+    const fin = evMulti ? ($("#evFin").value || dt) : null;
+    if (fin && fin < dt) return toast("La fecha de fin debe ser después del inicio");
+    clear("evText"); calSel = dt; const em = evEmoji; evEmoji = null;
+    return add("casa_eventos", { fecha: dt, fecha_fin: fin && fin > dt ? fin : null, hora: evMulti ? null : ($("#evTime").value || null), texto: v, tipo: $("#evCat").value, emoji: em }, fin && fin > dt ? `Evento agregado: ${daysBetween(parse(dt), parse(fin)) + 1} días` : "Evento agregado");
+  }
   if (f === "vacForm") { const v = val("vacText"); if (!v) return; clear("vacText"); return add("casa_vacaciones", { texto: v, categoria: $("#vacCat").value, hecho: false }); }
   if (f === "viajeForm") {
     const p = { viaje_destino: val("vDestino") || null, viaje_fecha: $("#vFecha").value || null };
