@@ -471,7 +471,7 @@ function renderToday() {
       ${overdue.map(d => `
         <div class="overdue-row">
           <span><b>${d.time}</b> · ${esc(whoPrefix(d.med))}${esc(d.med.name)}</span>
-          <button class="btn small" data-quick="${esc(d.key)}">✓ Marcar tomada</button>
+          <button class="status late" data-quick="${esc(d.key)}" aria-label="Marcar como tomada">✓</button>
         </div>`).join("")}
     </div>` : "";
 
