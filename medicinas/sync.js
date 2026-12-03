@@ -272,7 +272,15 @@ function syncSubscribe() {
         // aviso suave si otra persona registró una toma
         if (row.status === "taken" && before !== "taken" && row.by_user !== syncUserId()) {
           const med = state.meds.find(m => m.id === row.med_id);
-          if (med) { toast(`✓ ${row.by_name || "Alguien"} registró ${med.name}`); closeNotification(row.dose_key); }
+          if (med) {
+            toast(`✓ ${row.by_name || "Alguien"} registró ${med.name}`);
+            closeNotification(row.dose_key);
+            // con la app en segundo plano, también como notificación (en la web con push la manda el servidor)
+            if (document.hidden && (NATIVE || !state.settings.pushOn)) {
+              const hora = row.dose_key.split("|")[2] || "";
+              notify(`✓ ${row.by_name || "Alguien"} registró una toma`, `${whoPrefix(med)}${med.name}${med.strength ? " " + med.strength : ""} (${hora})`, "reg-" + row.dose_key);
+            }
+          }
         }
       }
     })

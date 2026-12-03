@@ -13,14 +13,13 @@ function b64ToBytes(s) {
   return Uint8Array.from(b, c => c.charCodeAt(0));
 }
 
+// Llave pública del servidor (es pública: sirve para que el teléfono acepte avisos solo de MediHora)
+const VAPID_PUBLIC = "BDKla4doBlmO49R0mo-Uug5Iexegp-og9lS-Q9EQBBdLrQcvJBIslJLvtXCvRzvqSRd60x-KaaHBw-gZHQdzcBI";
+
 async function pushSubscription(create) {
   const reg = swReg || await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
-  if (!sub && create) {
-    const key = await rpc("vapid_public_key", {});
-    if (!key) throw new Error("El servidor aún no está listo. Intenta en un minuto.");
-    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
-  }
+  if (!sub && create) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
   return sub;
 }
 
@@ -41,23 +40,46 @@ async function pushSend(sub) {
   localStorage.setItem(PUSH_SIG, sig);
 }
 
-async function pushEnable() {
+function pushEnable() {
   if (isIOS() && !isStandalone()) return pushIOSHelp();
+  if (!pushSupported()) {
+    ask({ title: "No disponible", text: "Este teléfono no admite avisos con la app cerrada. En iPhone necesitas iOS 16.4 o más reciente (Ajustes → General → Actualización de software).", ok: "Entendido", cancel: false });
+    return;
+  }
+  // En iPhone el permiso solo se puede pedir en el mismo instante del toque:
+  // por eso se pide aquí mismo, antes de cualquier otra cosa.
+  const reg = swReg;
+  const subP = reg
+    ? reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) })
+    : Promise.reject(new Error("La app aún está cargando. Intenta de nuevo en unos segundos."));
+  pushEnableRest(subP);
+}
+
+async function pushEnableRest(subP) {
+  let sub;
+  try { sub = await subP; }
+  catch (e) {
+    const denied = Notification.permission === "denied";
+    ask({
+      title: "No se pudo activar",
+      text: denied
+        ? "Las notificaciones están bloqueadas. En iPhone: Ajustes → Notificaciones → MediHora → Permitir notificaciones. Luego vuelve a tocar Activar."
+        : friendlyError(e),
+      ok: "Entendido", cancel: false
+    });
+    renderPushUI(); return;
+  }
   const local = state.profiles.filter(p => !p.cloud && p.alarms !== false);
   if (local.length && !(await ask({
     title: "Avisos con la app cerrada",
     text: "Para avisarte aunque la app esté cerrada, tus medicinas se guardarán en el servidor de MediHora " +
       "(privado: solo tú y quien invites pueden verlas). ¿Continuar?",
     ok: "Sí, activar"
-  }))) return;
+  }))) { sub.unsubscribe().catch(() => {}); renderPushUI(); return; }
   try {
-    if (await Notification.requestPermission() !== "granted") {
-      toast("Necesitas permitir las notificaciones"); renderPushUI(); return;
-    }
     toast("Activando…");
     await syncSession();
     await pushShareLocal();
-    const sub = await pushSubscription(true);
     localStorage.removeItem(PUSH_SIG);
     await pushSend(sub);
     state.settings.pushOn = true;
@@ -112,13 +134,15 @@ function pushResync() {
 function renderPushUI() {
   const box = document.getElementById("push-box");
   if (!box) return;
-  box.classList.toggle("hidden", !pushSupported() && !(isIOS() && !NATIVE));
+  box.classList.toggle("hidden", NATIVE || (!pushSupported() && !isIOS()));
   const on = !!state.settings.pushOn && pushSupported() && Notification.permission === "granted";
   document.getElementById("push-status").textContent = on
     ? "✅ Activados: te llegarán aunque la app esté cerrada."
     : (isIOS() && !isStandalone())
       ? "En iPhone, primero agrega la app a tu pantalla de inicio."
-      : "Desactivados. Solo te avisamos con la app abierta.";
+      : !pushSupported()
+        ? "Tu iPhone necesita iOS 16.4 o más reciente para esto."
+        : "Desactivados. Solo te avisamos con la app abierta.";
   document.getElementById("btn-push-on").classList.toggle("hidden", on);
   document.getElementById("btn-push-off").classList.toggle("hidden", !on);
 }

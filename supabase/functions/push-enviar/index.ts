@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
   webpush.setVapidDetails(SUBJECT, k.public_key, k.private_key);
   const ahora = new Date();
 
-  const { data: subs } = await db.from("push_subscriptions").select("id, endpoint, p256dh, auth, tz, profile_ids, repeat_min");
+  const { data: subs } = await db.from("push_subscriptions").select("id, user_id, endpoint, p256dh, auth, tz, profile_ids, repeat_min");
   const activas = (subs || []).filter((s) => s.profile_ids?.length);
   if (!activas.length) return Response.json({ enviados: 0 });
 
@@ -108,7 +108,53 @@ Deno.serve(async (req) => {
       }
     }
   }
-  if (!cands.length) return Response.json({ enviados: 0 });
+  let n = 0;
+  const vencidas = new Set<number>();
+  // deno-lint-ignore no-explicit-any
+  async function enviar(sub: any, payload: Record<string, string>, clave: string, count: number) {
+    if (vencidas.has(sub.id)) return false;
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        JSON.stringify(payload), { TTL: 1800, urgency: "high" },
+      );
+      await db.from("push_sent").upsert({ subscription_id: sub.id, dose_key: clave, count, last_at: ahora.toISOString() });
+      n++;
+      return true;
+    } catch (e) {
+      // deno-lint-ignore no-explicit-any
+      const status = (e as any)?.statusCode;
+      if (status === 404 || status === 410) { vencidas.add(sub.id); await db.from("push_subscriptions").delete().eq("id", sub.id); }
+      else console.error("push", status, String(e));
+      return false;
+    }
+  }
+
+  // 1) Avisar a la familia cuando otra persona registra una toma (últimos 3 minutos)
+  const { data: recientes } = await db.from("dose_logs").select("profile_id, dose_key, med_id, status, by_user, by_name, updated_at")
+    .in("profile_id", perfiles).not("status", "is", null).gt("updated_at", new Date(ahora.getTime() - 3 * 60000).toISOString());
+  if (recientes?.length) {
+    const claves = recientes.map((r) => `reg|${r.dose_key}|${r.updated_at}`);
+    const { data: ya } = await db.from("push_sent").select("subscription_id, dose_key").in("dose_key", claves);
+    const hecho = new Set((ya || []).map((x) => `${x.subscription_id}#${x.dose_key}`));
+    for (const r of recientes) {
+      const clave = `reg|${r.dose_key}|${r.updated_at}`;
+      const med = (meds.get(r.profile_id) || []).find((m) => m.id === r.med_id);
+      if (!med) continue;
+      const hora = r.dose_key.split("|")[2] || "";
+      for (const sub of activas) {
+        if (sub.user_id === r.by_user || !(sub.profile_ids as string[]).includes(r.profile_id) || hecho.has(`${sub.id}#${clave}`)) continue;
+        const quien = r.by_name || "Alguien";
+        const titulo = r.status === "taken" ? `✓ ${quien} registró una toma` : `⏭ ${quien} omitió una toma`;
+        const cuerpo = `${nombre.get(r.profile_id) ? nombre.get(r.profile_id) + " · " : ""}${med.name}${med.strength ? " " + med.strength : ""} (${hora})`;
+        // misma etiqueta que el recordatorio: lo reemplaza en la pantalla
+        await enviar(sub, { title: titulo, body: cuerpo, key: r.dose_key, tag: r.dose_key }, clave, 1);
+      }
+    }
+  }
+
+  // 2) Recordatorios de tomas pendientes
+  if (!cands.length) return Response.json({ enviados: n });
 
   const keys = [...new Set(cands.map((c) => c.key))];
   const { data: registradas } = await db.from("dose_logs").select("profile_id, dose_key").in("dose_key", keys).not("status", "is", null);
@@ -117,8 +163,6 @@ Deno.serve(async (req) => {
     .in("subscription_id", activas.map((s) => s.id)).in("dose_key", keys);
   const cuenta = new Map((enviados || []).map((e) => [`${e.subscription_id}#${e.dose_key}`, e.count as number]));
 
-  let n = 0;
-  const vencidas = new Set<number>();
   for (const c of cands) {
     if (yaRegistrada.has(`${c.perfil}#${c.key}`) || vencidas.has(c.sub.id)) continue;
     // aviso número k: el original (k = 0) y uno cada repeat_min minutos
@@ -129,21 +173,7 @@ Deno.serve(async (req) => {
     if (ya > k) continue;
     const titulo = ya === 0 ? "💊 Es hora de tu medicina" : "💊 ¿Ya tomaste tu medicina?";
     const cuerpo = `${nombre.get(c.perfil) ? nombre.get(c.perfil) + " · " : ""}${c.med.name}${c.med.strength ? " " + c.med.strength : ""} · ${doseText(c.med)} (${c.hora})`;
-    try {
-      await webpush.sendNotification(
-        { endpoint: c.sub.endpoint, keys: { p256dh: c.sub.p256dh, auth: c.sub.auth } },
-        JSON.stringify({ title: titulo, body: cuerpo, key: c.key, tag: c.key }),
-        { TTL: 1800, urgency: "high" },
-      );
-      await db.from("push_sent").upsert({ subscription_id: c.sub.id, dose_key: c.key, count: ya + 1, last_at: ahora.toISOString() });
-      cuenta.set(`${c.sub.id}#${c.key}`, ya + 1);
-      n++;
-    } catch (e) {
-      // deno-lint-ignore no-explicit-any
-      const status = (e as any)?.statusCode;
-      if (status === 404 || status === 410) { vencidas.add(c.sub.id); await db.from("push_subscriptions").delete().eq("id", c.sub.id); }
-      else console.error("push", status, String(e));
-    }
+    if (await enviar(c.sub, { title: titulo, body: cuerpo, key: c.key, tag: c.key }, c.key, ya + 1)) cuenta.set(`${c.sub.id}#${c.key}`, ya + 1);
   }
   // limpiar registros de más de 2 días
   await db.from("push_sent").delete().lt("last_at", new Date(Date.now() - 2 * 864e5).toISOString());
