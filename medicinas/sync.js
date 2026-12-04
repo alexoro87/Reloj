@@ -258,7 +258,7 @@ function syncSubscribe() {
   if (sbChannel || !hasShared()) return;
   const sb = sbClient();
   const mine = pid => state.profiles.some(p => p.cloud && p.id === pid);
-  sbChannel = sb.channel("medihora-cambios")
+  const ch = sbChannel = sb.channel("medihora-cambios")
     .on("postgres_changes", { event: "*", schema: "public", table: "medications" }, ev => {
       const row = ev.new;
       if (row?.id && mine(row.profile_id) && applyMedRow(row)) rtChanged();
@@ -291,7 +291,15 @@ function syncSubscribe() {
     .on("postgres_changes", { event: "*", schema: "public", table: "profile_members" }, () => {
       for (const p of state.profiles.filter(x => x.cloud)) syncRefreshMembers(p.id).catch(() => {});
     })
-    .subscribe();
+    .subscribe(status => {
+      // si la conexión en vivo se cae (teléfono en segundo plano, sin señal), se rehace en la próxima sincronización
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        if (sbChannel !== ch) return; // ya se reemplazó
+        sbChannel = null;
+        sbClient().removeChannel(ch).catch(() => {});
+        if (status !== "CLOSED") setTimeout(syncAll, 5000);
+      }
+    });
 }
 
 /* ---------- Compartir, invitar, unirse, salir ---------- */
