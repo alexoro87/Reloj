@@ -58,7 +58,7 @@ async function nativeInit() {
       const act = ev.actionId === "tap" ? "open" : ev.actionId;
       if (key) setTimeout(() => handleExternalAction(act, key), 200);
     });
-    await APP.addListener("resume", () => { tick(); renderAll(); nativeRefreshPerm(); });
+    await APP.addListener("resume", () => { tick(); renderAll(); nativeRefreshPerm(); syncAll(); });
     await APP.addListener("backButton", nativeBack);
     await nativeRefreshPerm();
     nativeReschedule();
