@@ -26,15 +26,29 @@ const syncUserId = () => sbUser?.id || null;
 const hasShared = () => state.profiles.some(p => p.cloud);
 
 // Sesión anónima: cada teléfono es un usuario sin correo ni contraseña
+let sessionP = null;
 async function syncSession() {
+  // una sola a la vez: si varias partes de la app piden sesión al mismo tiempo, comparten la misma
+  if (!sessionP) sessionP = syncSessionOnce().finally(() => { sessionP = null; });
+  return sessionP;
+}
+async function syncSessionOnce() {
   const sb = sbClient();
   if (!sb) throw new Error("No se pudo cargar la conexión con el servidor");
   const { data } = await sb.auth.getSession();
-  if (data?.session?.user) { sbUser = data.session.user; return sbUser; }
+  if (data?.session?.user) { sbUser = data.session.user; rememberUser(); return sbUser; }
   const { data: d2, error } = await sb.auth.signInAnonymously();
   if (error) throw error;
   sbUser = d2.user;
+  rememberUser();
   return sbUser;
+}
+// Si el teléfono pierde su sesión, el servidor le da una cuenta nueva que ya no es miembro
+// de los perfiles compartidos: lo detectamos para explicar cómo volver a unirse.
+function rememberUser() {
+  const prev = state.sync.userId;
+  if (prev && prev !== sbUser.id && hasShared()) state.sync.lostIdentity = true;
+  if (prev !== sbUser.id) { state.sync.userId = sbUser.id; save(); }
 }
 
 async function rpc(fn, args) {
@@ -234,7 +248,12 @@ async function syncAll() {
         p.cloud = false;
         p.name = p.name + " (copia)";
         delete state.members[p.id];
-        toast(`Ya no tienes acceso compartido a ${p.name.replace(" (copia)", "")}`);
+        if (state.sync.lostIdentity) {
+          ask({ title: "Se perdió la conexión con tu familia",
+            text: `Este teléfono perdió su sesión y ya no está unido a «${p.name.replace(" (copia)", "")}». Tus medicinas siguen aquí. ` +
+              "Pide a alguien de tu familia un código (Ajustes → Personas → el perfil → Invitar) y toca «🔑 Unirme con código».",
+            ok: "Entendido", cancel: false });
+        } else toast(`Ya no tienes acceso compartido a ${p.name.replace(" (copia)", "")}`);
         changed = true;
       } else if (r) changed = true;
     }
@@ -316,6 +335,24 @@ async function syncShareProfile(p) {
   if (state.currentProfile === oldId) state.currentProfile = newId;
   save();
 
+  try {
+    await syncShareUpload(p, newId);
+  } catch (e) {
+    // deshacer: el perfil vuelve a ser solo de este teléfono
+    p.id = oldId; p.cloud = false;
+    for (const m of state.meds) if (m.profileId === newId) m.profileId = oldId;
+    if (state.currentProfile === newId) state.currentProfile = oldId;
+    save();
+    rpc("leave_profile", { p_profile: newId }).catch(() => {});
+    if (/row-level security/i.test(e?.message || "")) {
+      throw new Error("Estas medicinas ya pertenecen a un perfil compartido. Pide un código a tu familia y usa «🔑 Unirme con código».");
+    }
+    throw e;
+  }
+  return p;
+}
+
+async function syncShareUpload(p, newId) {
   const sb = sbClient();
   const meds = state.meds.filter(m => m.profileId === newId);
   if (meds.length) {
@@ -333,7 +370,6 @@ async function syncShareProfile(p) {
   await syncRefreshMembers(newId);
   syncSubscribe();
   renderAll();
-  return p;
 }
 
 async function syncCreateInvite(profileId) {
@@ -350,8 +386,32 @@ async function syncJoin(code) {
     state.profiles.push(p);
   }
   delete state.sync.cursors[pid];
+  state.sync.lostIdentity = false;
+  // Lo del servidor manda: se trae todo sin que lo bloqueen cambios locales pendientes
+  const pending = state.sync.outbox;
+  state.sync.outbox = [];
   await syncPull(pid);
+  // Si ya tenías estas medicinas (volver a unirte), se sube solo lo que el servidor no tiene
+  const mine = new Set(state.meds.filter(m => m.profileId === pid).map(m => m.id));
+  if (mine.size) {
+    const onServer = new Set();
+    for (let page = 0; ; page++) {
+      const { data, error } = await sbClient().from("dose_logs").select("dose_key").eq("profile_id", pid).range(page * 1000, page * 1000 + 999);
+      if (error) break;
+      data.forEach(r => onServer.add(r.dose_key));
+      if (data.length < 1000) break;
+    }
+    for (const k of Object.keys(state.log)) {
+      const medId = k.split("|")[0];
+      if (mine.has(medId) && !onServer.has(k)) state.sync.outbox.push({ t: "log", id: k, profileId: pid, medId });
+    }
+  }
+  for (const op of pending) {
+    if ((op.t === "med" || op.t === "log") && (mine.has(op.id) || mine.has(op.medId))) continue; // ya resuelto arriba
+    state.sync.outbox.push(op);
+  }
   save();
+  flushSoon();
   syncSubscribe();
   scheduleFutureNotifications();
   return p;
