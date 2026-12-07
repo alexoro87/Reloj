@@ -12,7 +12,7 @@ const NATIVE_CHANNEL = "tomas-recordatorio";
 const NATIVE_SOUND = "recordatorio.wav";
 const NATIVE_OLD_CHANNELS = ["tomas-alarma"]; // canal anterior (sonido de alarma fuerte)
 
-let LN = null, FS = null, SHARE = null, APP = null;
+let LN = null, FS = null, SHARE = null, APP = null, MPUSH = null;
 let nativePerm = "prompt";       // granted | denied | prompt
 let nativeExact = "granted";     // Android 12+: alarmas exactas
 
@@ -21,6 +21,7 @@ if (NATIVE) {
   FS = CAP.registerPlugin("Filesystem");
   SHARE = CAP.registerPlugin("Share");
   APP = CAP.registerPlugin("App");
+  MPUSH = CAP.registerPlugin("MediPush"); // avisos del servidor (Firebase), solo Android
   document.documentElement.classList.add("native");
 }
 
@@ -64,6 +65,28 @@ async function nativeInit() {
     nativeReschedule();
   } catch (e) {
     console.error("Error iniciando funciones nativas", e);
+  }
+}
+
+// Registra este teléfono en el servidor para que, si otra persona registra una toma,
+// el servidor cancele aquí la alarma aunque la app esté cerrada.
+let nativePushBusy = false;
+async function nativePushSync() {
+  if (!NATIVE || CAP.Capacitor.getPlatform() !== "android" || nativePushBusy) return;
+  const profiles = state.profiles.filter(p => p.cloud && p.alarms !== false).map(p => p.id);
+  if (!profiles.length) return;
+  nativePushBusy = true;
+  try {
+    const { token } = await MPUSH.getToken();
+    const sig = JSON.stringify([token, profiles, syncUserId()]);
+    if (localStorage.getItem("medihora-fcm-sig") === sig) return;
+    await syncSession();
+    await rpc("fcm_register", { p_token: token, p_profiles: profiles });
+    localStorage.setItem("medihora-fcm-sig", JSON.stringify([token, profiles, syncUserId()]));
+  } catch (e) {
+    console.warn("Avisos del servidor no disponibles", e?.message || e);
+  } finally {
+    nativePushBusy = false;
   }
 }
 
@@ -129,6 +152,7 @@ function nativeReschedule() {
 }
 
 async function nativeRescheduleNow() {
+  nativePushSync();
   if (nativePerm !== "granted") return;
   try {
     const desired = nativeDesired();

@@ -3,6 +3,7 @@
 // La primera vez genera las llaves VAPID y las guarda en private.push_keys.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import webpush from "npm:web-push@3.6.7";
+import { cancelarEnAndroid } from "./fcm.ts";
 
 const MAX_MIN = 180; // los avisos repetidos se detienen a las 3 horas
 const SUBJECT = "https://alexoro87.github.io/Reloj/medicinas/";
@@ -68,9 +69,12 @@ Deno.serve(async (req) => {
   webpush.setVapidDetails(SUBJECT, k.public_key, k.private_key);
   const ahora = new Date();
 
+  // Android: cancelar alarmas de tomas que otra persona ya registró
+  const android = await cancelarEnAndroid(db, ahora).catch((e) => { console.error("fcm", String(e)); return 0; });
+
   const { data: subs } = await db.from("push_subscriptions").select("id, user_id, endpoint, p256dh, auth, tz, profile_ids, repeat_min");
   const activas = (subs || []).filter((s) => s.profile_ids?.length);
-  if (!activas.length) return Response.json({ enviados: 0 });
+  if (!activas.length) return Response.json({ enviados: 0, android });
 
   const perfiles = [...new Set(activas.flatMap((s) => s.profile_ids as string[]))];
   const [{ data: filas }, { data: nombres }] = await Promise.all([
@@ -154,7 +158,7 @@ Deno.serve(async (req) => {
   }
 
   // 2) Recordatorios de tomas pendientes
-  if (!cands.length) return Response.json({ enviados: n });
+  if (!cands.length) return Response.json({ enviados: n, android });
 
   const keys = [...new Set(cands.map((c) => c.key))];
   const { data: registradas } = await db.from("dose_logs").select("profile_id, dose_key").in("dose_key", keys).not("status", "is", null);
@@ -177,5 +181,5 @@ Deno.serve(async (req) => {
   }
   // limpiar registros de más de 2 días
   await db.from("push_sent").delete().lt("last_at", new Date(Date.now() - 2 * 864e5).toISOString());
-  return Response.json({ enviados: n });
+  return Response.json({ enviados: n, android });
 });
