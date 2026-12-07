@@ -46,6 +46,7 @@ let state = {
   profiles: [],           // personas: { id, name, color, cloud, alarms }
   currentProfile: "all",  // "all" o el id de una persona
   members: {},            // perfil compartido -> miembros
+  vitals: [],             // signos vitales: { id, profileId, type, at, ... }
   sync: { cursors: {}, outbox: [], uploaded: {} }
 };
 
@@ -404,6 +405,7 @@ function renderAll() {
   renderMeds();
   if (currentView === "progress") renderProgress();
   if (currentView === "reports") renderReports();
+  if (currentView === "vitals") renderVitals();
   renderNotifUI();
 }
 
@@ -666,12 +668,13 @@ function renderNotifUI() {
 function showView(v) {
   currentView = v;
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("active", s.id === "view-" + v));
-  const tab = v === "reports" ? "progress" : v;
+  const tab = v === "reports" || v === "vitals" ? "progress" : v;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === tab));
   document.querySelectorAll(".prog-seg button").forEach(b => b.classList.toggle("active", b.dataset.go === v));
   document.getElementById("btn-add-med").classList.toggle("hidden", v !== "today" && v !== "meds");
   if (v === "progress") renderProgress();
   if (v === "reports") renderReports();
+  if (v === "vitals") renderVitals();
   window.scrollTo(0, 0);
 }
 
