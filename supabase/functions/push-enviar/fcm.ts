@@ -1,6 +1,6 @@
 // Avisos a los teléfonos Android por Firebase (FCM): cuando otra persona registra una toma,
 // se manda un mensaje de datos para que el teléfono cancele esa alarma aunque la app esté cerrada.
-// Necesita el secreto FCM_SERVICE_ACCOUNT (la llave de la cuenta de servicio de Firebase, en JSON).
+// Usa la llave de la cuenta de servicio de Firebase (JSON): secreto FCM_SERVICE_ACCOUNT o Vault «fcm_service_account».
 
 type Cuenta = { project_id: string; client_email: string; private_key: string };
 let cache: { token: string; vence: number } | null = null;
@@ -35,7 +35,8 @@ async function accessToken(c: Cuenta) {
 
 // deno-lint-ignore no-explicit-any
 export async function cancelarEnAndroid(db: any, ahora: Date): Promise<number> {
-  const raw = Deno.env.get("FCM_SERVICE_ACCOUNT");
+  // la llave puede estar como secreto de la función o guardada cifrada en la bóveda (Vault)
+  const raw = Deno.env.get("FCM_SERVICE_ACCOUNT") || (await db.rpc("fcm_cuenta")).data;
   if (!raw) return 0;
   const { data: tokens } = await db.from("fcm_tokens").select("id, user_id, token, profile_ids");
   const activos = (tokens || []).filter((t: { profile_ids: string[] }) => t.profile_ids?.length);
