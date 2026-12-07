@@ -163,6 +163,38 @@ async function buildReportPdf({ days, medIds, table, photos }) {
     y += 4;
   }
 
+  /* Signos vitales del periodo (de las mismas personas del reporte) */
+  const pids = new Set(meds.length ? meds.map(m => profileOf(m).id) : vitalsInView().map(v => v.profileId));
+  const vit = (state.vitals || []).filter(v => pids.has(v.profileId) && v.at >= from.getTime()).sort((a, b) => a.at - b.at);
+  if (vit.length) {
+    ensure(30);
+    color(PDF_COLORS.line, "draw"); doc.setLineWidth(0.3); doc.line(ML, y, ML + CW, y);
+    y += 7;
+    font(13, "bold");
+    text("Signos vitales", ML, y);
+    y += 6;
+    const multi = new Set(vit.map(v => v.profileId)).size > 1;
+    const cols = multi ? [0, 30, 60, 90, 135, 160] : [0, 30, 75, 120, 145];
+    const head = multi ? ["Fecha", "Persona", "Medición", "Valor", "Nivel", "Nota"] : ["Fecha", "Medición", "Valor", "Nivel", "Nota"];
+    const row = (vals, bold) => {
+      ensure(6);
+      font(8.5, bold ? "bold" : "normal", bold ? PDF_COLORS.muted : PDF_COLORS.text);
+      vals.forEach((v, i) => text(String(v).slice(0, i === vals.length - 1 ? 40 : 30), ML + cols[i], y));
+      y += 5;
+    };
+    row(head, true);
+    for (const v of vit) {
+      const d = new Date(v.at);
+      const label = VITAL_TYPES[v.type].label + (v.type === "glu" && v.ctx ? ` (${GLU_CTX[v.ctx].toLowerCase()})` : "");
+      const base = [`${d.toLocaleDateString("es", { day: "numeric", month: "short" })} ${hhmm(d)}`, label, vitalValue(v), vitalLevel(v)[1], v.note || ""];
+      row(multi ? [base[0], profileById(v.profileId)?.name || "", ...base.slice(1)] : base);
+    }
+    font(8, "normal", PDF_COLORS.muted);
+    ensure(6);
+    text("Niveles orientativos para adultos; tu médico interpretará los valores.", ML, y + 1);
+    y += 8;
+  }
+
   /* Anexo: fotos de las recetas (una por página para que se lean bien) */
   if (photos) {
     for (const med of meds) {

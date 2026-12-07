@@ -84,6 +84,8 @@ function migrateProfiles() {
   if (state.currentProfile !== "all" && !profileById(state.currentProfile)) state.currentProfile = "all";
   state.members ||= {};
   state.sync ||= { cursors: {}, outbox: [], uploaded: {} };
+  if (!Array.isArray(state.vitals)) state.vitals = [];
+  for (const v of state.vitals) if (!profileById(v.profileId)) v.profileId = first;
 }
 
 function setCurrentProfile(id) {
@@ -362,6 +364,7 @@ function removeProfileLocal(id) {
   state.meds.filter(m => ids.has(m.id)).forEach(m => rxDeleteForMed(m));
   state.meds = state.meds.filter(m => !ids.has(m.id));
   for (const k of Object.keys(state.log)) if (ids.has(k.split("|")[0])) delete state.log[k];
+  state.vitals = (state.vitals || []).filter(v => v.profileId !== id);
   state.profiles = state.profiles.filter(p => p.id !== id);
   delete state.members[id];
   delete state.sync.cursors[id];

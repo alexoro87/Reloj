@@ -93,6 +93,24 @@ function applyLogRow(row) {
   return true;
 }
 
+function vitalToRow(v) {
+  const { id, profileId, by, byUser, ...data } = v;
+  return { id, profile_id: profileId, data, deleted: false };
+}
+
+function applyVitalRow(row) {
+  if (pendingFor("vital", row.id)) return false;
+  state.vitals ||= [];
+  const i = state.vitals.findIndex(v => v.id === row.id);
+  if (row.deleted) {
+    if (i >= 0) { state.vitals.splice(i, 1); return true; }
+    return false;
+  }
+  const v = { ...row.data, id: row.id, profileId: row.profile_id, by: row.by_name || "", byUser: row.by_user || null };
+  if (i >= 0) state.vitals[i] = v; else state.vitals.push(v);
+  return true;
+}
+
 /* ---------- Cola de cambios pendientes (funciona sin internet) ---------- */
 
 const pendingFor = (t, id) => state.sync.outbox.some(o => o.t === t && o.id === id);
@@ -129,6 +147,14 @@ function syncLog(key) {
   if (!med || !isShared(profileOf(med))) return;
   queue({ t: "log", id: key, profileId: med.profileId, medId: med.id });
 }
+function syncVital(v) {
+  if (!isShared(profileById(v.profileId))) return;
+  queue({ t: "vital", id: v.id, profileId: v.profileId });
+}
+function syncVitalDeleted(v) {
+  if (!isShared(profileById(v.profileId))) return;
+  queue({ t: "vitaldel", id: v.id, profileId: v.profileId, data: vitalToRow(v).data });
+}
 function syncPhotosRemoved(med, photoIds) {
   if (!isShared(profileOf(med))) return;
   for (const id of photoIds) queue({ t: "photodel", id, profileId: med.profileId });
@@ -159,6 +185,11 @@ async function syncFlush() {
           profile_id: op.profileId, dose_key: op.id, med_id: op.medId,
           status: e?.status || null, taken_at: e ? new Date(e.at).toISOString() : null
         }));
+      } else if (op.t === "vital") {
+        const v = (state.vitals || []).find(x => x.id === op.id);
+        if (v) ({ error } = await sb.from("vitals").upsert(vitalToRow(v)));
+      } else if (op.t === "vitaldel") {
+        ({ error } = await sb.from("vitals").upsert({ id: op.id, profile_id: op.profileId, data: op.data, deleted: true }));
       } else if (op.t === "profile") {
         const p = profileById(op.id);
         if (p) ({ error } = await sb.from("profiles").update({ name: p.name, color: p.color }).eq("id", p.id));
@@ -206,7 +237,7 @@ async function syncPull(profileId) {
     p.name = prof.name; p.color = prof.color; changed = true;
   }
 
-  for (const [table, apply] of [["medications", applyMedRow], ["dose_logs", applyLogRow]]) {
+  for (const [table, apply] of [["medications", applyMedRow], ["dose_logs", applyLogRow], ["vitals", applyVitalRow]]) {
     let page = 0;
     for (;;) {
       const { data, error } = await sb.from(table).select("*")
@@ -303,6 +334,15 @@ function syncSubscribe() {
         }
       }
     })
+    .on("postgres_changes", { event: "*", schema: "public", table: "vitals" }, ev => {
+      const row = ev.new;
+      if (row?.id && mine(row.profile_id) && applyVitalRow(row)) {
+        rtChanged();
+        if (!row.deleted && row.by_user !== syncUserId() && typeof VITAL_TYPES !== "undefined" && VITAL_TYPES[row.data?.type]) {
+          toast(`${VITAL_TYPES[row.data.type].icon} ${row.by_name || "Alguien"} registró ${VITAL_TYPES[row.data.type].label.toLowerCase()}`);
+        }
+      }
+    })
     .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, ev => {
       const p = profileById(ev.new?.id);
       if (p && (p.name !== ev.new.name || p.color !== ev.new.color)) { p.name = ev.new.name; p.color = ev.new.color; rtChanged(); }
@@ -332,6 +372,7 @@ async function syncShareProfile(p) {
   p.id = newId;
   p.cloud = true;
   for (const m of state.meds) if (m.profileId === oldId) m.profileId = newId;
+  for (const v of state.vitals || []) if (v.profileId === oldId) v.profileId = newId;
   if (state.currentProfile === oldId) state.currentProfile = newId;
   save();
 
@@ -341,6 +382,7 @@ async function syncShareProfile(p) {
     // deshacer: el perfil vuelve a ser solo de este teléfono
     p.id = oldId; p.cloud = false;
     for (const m of state.meds) if (m.profileId === newId) m.profileId = oldId;
+    for (const v of state.vitals || []) if (v.profileId === newId) v.profileId = oldId;
     if (state.currentProfile === newId) state.currentProfile = oldId;
     save();
     rpc("leave_profile", { p_profile: newId }).catch(() => {});
@@ -364,6 +406,11 @@ async function syncShareUpload(p, newId) {
     .map(([k, e]) => ({ profile_id: newId, dose_key: k, med_id: k.split("|")[0], status: e.status, taken_at: new Date(e.at).toISOString() }));
   for (let i = 0; i < logs.length; i += 500) {
     const { error } = await sb.from("dose_logs").upsert(logs.slice(i, i + 500));
+    if (error) throw error;
+  }
+  const vitals = (state.vitals || []).filter(v => v.profileId === newId);
+  for (let i = 0; i < vitals.length; i += 500) {
+    const { error } = await sb.from("vitals").upsert(vitals.slice(i, i + 500).map(vitalToRow));
     if (error) throw error;
   }
   for (const m of meds) for (const pid of m.rx?.photoIds || []) queue({ t: "photo", id: pid, profileId: newId });

@@ -82,6 +82,7 @@
       <div class="seg prog-seg">
         <button type="button" data-go="progress">Resumen</button>
         <button type="button" data-go="reports">Horarios y reportes</button>
+        <button type="button" data-go="vitals">Signos vitales</button>
       </div>
       <div class="stats">
         <div class="card stat"><div class="stat-num" id="st-7">–</div><div class="muted small">Cumplimiento 7 días</div></div>
@@ -102,6 +103,22 @@
       </div>
     </section>
 
+    <!-- SIGNOS VITALES -->
+    <section id="view-vitals" class="view">
+      <header class="top">
+        <h1>Progreso</h1>
+        <button class="icon-btn" id="btn-add-vital">+ Registrar</button>
+      </header>
+      <div class="profile-bar" aria-label="Persona"></div>
+      <div class="seg prog-seg">
+        <button type="button" data-go="progress">Resumen</button>
+        <button type="button" data-go="reports">Horarios y reportes</button>
+        <button type="button" data-go="vitals">Signos vitales</button>
+      </div>
+      <div class="seg vital-types" id="vital-types"></div>
+      <div id="vitals-body"></div>
+    </section>
+
     <!-- REPORTES -->
     <section id="view-reports" class="view">
       <header class="top">
@@ -115,6 +132,7 @@
       <div class="seg prog-seg">
         <button type="button" data-go="progress">Resumen</button>
         <button type="button" data-go="reports">Horarios y reportes</button>
+        <button type="button" data-go="vitals">Signos vitales</button>
       </div>
 
 
@@ -513,6 +531,38 @@
     </div>
   </div>
 
+  <!-- Hoja: registrar signo vital -->
+  <div class="sheet-backdrop hidden" id="vital-sheet">
+    <form class="sheet small-sheet" id="vital-form" autocomplete="off" novalidate>
+      <div class="sheet-body">
+        <h3 id="vital-sheet-title">Registrar medición</h3>
+        <div class="field" id="vital-for"><span>¿De quién?</span><div class="for-chips" id="vital-for-chips"></div></div>
+        <div class="seg vital-types" id="vital-form-types"></div>
+        <div data-vfields="bp">
+          <div class="vital-grid">
+            <label class="field"><span>Alta (sistólica)</span><input name="sys" type="number" inputmode="numeric" placeholder="120"></label>
+            <label class="field"><span>Baja (diastólica)</span><input name="dia" type="number" inputmode="numeric" placeholder="80"></label>
+            <label class="field"><span>Pulso (opcional)</span><input name="pulse" type="number" inputmode="numeric" placeholder="72"></label>
+          </div>
+        </div>
+        <div data-vfields="temp">
+          <label class="field"><span>Temperatura (°C)</span><input name="temp" type="text" inputmode="decimal" placeholder="36.8"></label>
+        </div>
+        <div data-vfields="glu">
+          <label class="field"><span>Glucosa (mg/dL)</span><input name="glu" type="number" inputmode="numeric" placeholder="95"></label>
+          <div class="field"><span>¿Cuándo?</span><div class="chips" id="vital-ctx"></div></div>
+        </div>
+        <label class="field"><span>Fecha y hora</span><input name="at" type="datetime-local"></label>
+        <label class="field"><span>Nota (opcional)</span><input name="note" type="text" maxlength="120" placeholder="Ej. brazo izquierdo, después de caminar"></label>
+        <div class="action-buttons">
+          <button class="btn full" type="submit">Guardar</button>
+          <button class="btn ghost full danger-text hidden" type="button" id="btn-vital-delete">Eliminar</button>
+          <button class="btn ghost full" type="button" id="btn-vital-cancel">Cancelar</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <!-- Hoja: reporte en PDF -->
   <div class="sheet-backdrop hidden" id="pdf-sheet">
     <div class="sheet small-sheet">
@@ -624,6 +674,7 @@
   <script src="pdf.js"></script>
   <script src="photos.js"></script>
   <script src="scan.js"></script>
+  <script src="vitals.js"></script>
   <script src="push.js"></script>
   <script src="help.js"></script>
 </body>
