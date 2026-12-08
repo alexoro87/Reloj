@@ -59,7 +59,12 @@ async function nativeInit() {
       const act = ev.actionId === "tap" ? "open" : ev.actionId;
       if (key) setTimeout(() => handleExternalAction(act, key), 200);
     });
-    await APP.addListener("resume", () => { tick(); renderAll(); nativeRefreshPerm(); syncAll(); });
+    await APP.addListener("resume", () => {
+      try { sbClient()?.auth.startAutoRefresh(); } catch { /* sin conexión */ }
+      tick(); renderAll(); nativeRefreshPerm(); syncAll();
+    });
+    // en segundo plano no se renueva la sesión (evita que una renovación quede a medias)
+    await APP.addListener("pause", () => { try { sbClient()?.auth.stopAutoRefresh(); } catch { /* nada */ } });
     await APP.addListener("backButton", nativeBack);
     await nativeRefreshPerm();
     nativeReschedule();

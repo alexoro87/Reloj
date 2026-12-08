@@ -13,10 +13,24 @@ let sbUser = null;
 let sbChannel = null;
 let syncBusy = false;
 
+// Ninguna petición puede quedarse colgada: si el teléfono pasa a segundo plano a media
+// petición, se cancela a los 20 s y la siguiente sincronización lo reintenta.
+function fetchConLimite(url, opts = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 20000);
+  if (opts.signal) opts.signal.addEventListener("abort", () => ctrl.abort(), { once: true });
+  return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(t));
+}
+
 function sbClient() {
   if (!SB && window.supabase?.createClient) {
     SB = window.supabase.createClient(SB_URL, SB_KEY, {
-      auth: { persistSession: true, autoRefreshToken: true, storageKey: "medihora-auth", detectSessionInUrl: false }
+      auth: {
+        persistSession: true, autoRefreshToken: true, storageKey: "medihora-auth", detectSessionInUrl: false,
+        // candado dentro de la app (el del navegador se puede trabar en Android al volver de segundo plano)
+        ...(window.supabase.processLock ? { lock: window.supabase.processLock } : {})
+      },
+      global: { fetch: fetchConLimite }
     });
   }
   return SB;
@@ -266,7 +280,18 @@ async function syncRefreshMembers(profileId) {
   save();
 }
 
-async function syncAll() {
+let syncAllP = null, syncAllAgain = false;
+function syncAll() {
+  // una sincronización a la vez; si piden otra mientras corre, se hace una más al terminar
+  if (syncAllP) { syncAllAgain = true; return syncAllP; }
+  syncAllP = syncAllOnce().finally(() => {
+    syncAllP = null;
+    if (syncAllAgain) { syncAllAgain = false; syncAll(); }
+  });
+  return syncAllP;
+}
+
+async function syncAllOnce() {
   if (!hasShared() || !navigator.onLine) return;
   try {
     await syncSession();
