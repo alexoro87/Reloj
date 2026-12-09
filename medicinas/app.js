@@ -1450,6 +1450,7 @@ loadSettingsUI();
 renderAll();
 registerSW().then(() => { handleUrlAction(); scheduleFutureNotifications(); });
 if (NATIVE) nativeInit();
+showAppVersion();
 syncInit();
 checkReminders();
 setInterval(tick, 20000);
