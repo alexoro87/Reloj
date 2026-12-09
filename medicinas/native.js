@@ -95,6 +95,16 @@ async function nativePushSync() {
   }
 }
 
+// Muestra la versión instalada al final de Ajustes
+async function showAppVersion() {
+  const el = document.getElementById("app-version");
+  if (!el) return;
+  if (NATIVE) {
+    try { const i = await APP.getInfo(); el.textContent = `Versión ${i.version}`; return; } catch { /* sin datos */ }
+  }
+  el.textContent = "Versión web";
+}
+
 async function nativeRefreshPerm() {
   try {
     const p = await LN.checkPermissions();
