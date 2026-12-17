@@ -103,19 +103,17 @@ async function diario(hids: string[]) {
         body: toca.map((m) => m.texto).join(', '), url: '#casa', tag: 'mantenimiento',
       })
     }
-    // Vacaciones: aviso 7, 3 y 1 día antes del viaje con lo que falta empacar
-    const { data: cfg } = await sb.from('casa_config').select('viaje_destino, viaje_fecha').eq('household_id', hid).maybeSingle()
-    if (cfg?.viaje_fecha) {
-      const dv = daysBetween(date, cfg.viaje_fecha)
-      if ([7, 3, 1].includes(dv)) {
-        const { count } = await sb.from('casa_vacaciones').select('id', { count: 'exact', head: true }).eq('household_id', hid).eq('hecho', false)
-        const destino = cfg.viaje_destino?.trim() || 'el viaje'
-        sent += await sendTo({ household_id: hid }, {
-          title: `🧳 ${dv === 1 ? 'Mañana' : `Faltan ${dv} días`}: ${destino}`,
-          body: count ? `Les faltan ${count} cosa${count === 1 ? '' : 's'} de la lista de vacaciones.` : '¡La lista de vacaciones está completa!',
-          url: '#vacaciones', tag: 'vacaciones',
-        })
-      }
+    // Vacaciones: aviso 7, 3 y 1 día antes de cada viaje con lo que falta empacar
+    const { data: viajes } = await sb.from('casa_viajes').select('id, destino, fecha').eq('household_id', hid).not('fecha', 'is', null)
+    for (const v of viajes ?? []) {
+      const dv = daysBetween(date, v.fecha)
+      if (![7, 3, 1].includes(dv)) continue
+      const { count } = await sb.from('casa_vacaciones').select('id', { count: 'exact', head: true }).eq('viaje_id', v.id).eq('hecho', false)
+      sent += await sendTo({ household_id: hid }, {
+        title: `🧳 ${dv === 1 ? 'Mañana' : `Faltan ${dv} días`}: ${v.destino}`,
+        body: count ? `Les faltan ${count} cosa${count === 1 ? '' : 's'} de la lista de ${v.destino}.` : `¡La lista de ${v.destino} está completa!`,
+        url: '#vacaciones', tag: `viaje-${v.id}`,
+      })
     }
     const ts = tareas ?? []
     if (ts.length) {

@@ -33,7 +33,7 @@ const ls = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2200); }
-const TABLES = ["casa_super", "casa_tareas", "casa_eventos", "casa_mantenimiento", "casa_vacaciones", "casa_config"];
+const TABLES = ["casa_super", "casa_tareas", "casa_eventos", "casa_mantenimiento", "casa_viajes", "casa_vacaciones", "casa_config"];
 const SINCE_TOMAS = () => new Date(Date.now() - 45 * 86400000).toISOString();
 
 /* ---------- backend: Supabase ---------- */
@@ -71,8 +71,8 @@ function supaApi() {
     async testPush() { const r = await sb.functions.invoke("casa-notify", { body: { type: "test" } }); if (r.error) throw r.error; return r.data; },
     async insert(t, row) { return must(await sb.from(t).insert(row).select().single()); },
     async insertMany(t, rows) { return must(await sb.from(t).insert(rows).select()); },
-    async updateWhere(t, hid, patch) { must(await sb.from(t).update(patch).eq("household_id", hid)); },
-    async removeWhere(t, hid) { must(await sb.from(t).delete().eq("household_id", hid)); },
+    async updateIn(t, ids, patch) { if (ids.length) must(await sb.from(t).update(patch).in("id", ids)); },
+    async removeIn(t, ids) { if (ids.length) must(await sb.from(t).delete().in("id", ids)); },
     async update(t, id, patch) { must(await sb.from(t).update(patch).eq("id", id)); },
     async remove(t, id) { must(await sb.from(t).delete().eq("id", id)); },
     subscribe(hid, onChange, onStatus) {
@@ -104,9 +104,9 @@ function demoApi() {
     async insert(t, row) { const r = Object.assign({ id: uuid(), created_at: new Date().toISOString() }, t === "casa_tomas" ? { dada_en: new Date().toISOString(), dada_por: "demo-yo" } : {}, row); (db[t] = db[t] || []).push(r); persist(); return r; },
     async update(t, id, patch) { const r = db[t].find(x => x.id === id); if (r) Object.assign(r, patch); persist(); },
     async insertMany(t, rows) { const out = rows.map(row => Object.assign({ id: uuid(), created_at: new Date(Date.now() + Math.random()).toISOString() }, row)); db[t] = (db[t] || []).concat(out); persist(); return out; },
-    async updateWhere(t, hid, patch) { (db[t] || []).forEach(r => Object.assign(r, patch)); persist(); },
-    async removeWhere(t) { db[t] = []; persist(); },
-    async remove(t, id) { db[t] = (db[t] || []).filter(x => x.id !== id); if (t === "casa_medicinas") db.casa_tomas = (db.casa_tomas || []).filter(x => x.medicina_id !== id); persist(); },
+    async updateIn(t, ids, patch) { (db[t] || []).forEach(r => { if (ids.includes(r.id)) Object.assign(r, patch); }); persist(); },
+    async removeIn(t, ids) { db[t] = (db[t] || []).filter(r => !ids.includes(r.id)); persist(); },
+    async remove(t, id) { db[t] = (db[t] || []).filter(x => x.id !== id); if (t === "casa_viajes") db.casa_vacaciones = (db.casa_vacaciones || []).filter(x => x.viaje_id !== id); persist(); },
     subscribe(hid, onChange, onStatus) { onStatus("demo"); },
   };
 }
@@ -132,10 +132,11 @@ function demoSeed() {
       ["Revisar detectores de humo", "General", 180, -40], ["Fumigación", "General", 180, -150]]
       .map(([t, a, f, d]) => r({ texto: t, area: a, frecuencia_dias: f, ultima: iso(addDays(TODAY, d)) }))
       .concat([r({ texto: "Arreglar la llave del baño", area: "Baños", frecuencia_dias: null, fecha_limite: iso(addDays(TODAY, 3)), ultima: iso(TODAY) })]),
-    casa_config: [{ household_id: H, nina_nombre: "Sofi", viaje_destino: "Mazatlán", viaje_fecha: iso(addDays(TODAY, 12)) }],
+    casa_config: [{ household_id: H, nina_nombre: "Sofi" }],
+    casa_viajes: [r({ id: "demo-viaje-1", destino: "Mazatlán", fecha: iso(addDays(TODAY, 12)), fecha_fin: iso(addDays(TODAY, 16)) }), r({ id: "demo-viaje-2", destino: "Casa de los abuelos", fecha: iso(addDays(TODAY, 40)), fecha_fin: null })],
     casa_vacaciones: [["Identificaciones (INE)", "Documentos", true], ["Reservaciones de hotel y vuelos", "Documentos", true], ["Trajes de baño", "Playa y paseo", false],
       ["Bloqueador solar", "Playa y paseo", false], ["Su peluche o cobija favorita", "Niña", false], ["Snacks y botella de agua", "Niña", true], ["Cargadores de celular", "Electrónicos", false],
-      ["Cerrar el gas y las llaves de agua", "Antes de salir de casa", false]].map(([t, c, h]) => r({ texto: t, categoria: c, hecho: h })),
+      ["Cerrar el gas y las llaves de agua", "Antes de salir de casa", false]].map(([t, c, h]) => r({ viaje_id: "demo-viaje-1", texto: t, categoria: c, hecho: h })),
   };
 }
 
@@ -143,7 +144,7 @@ function demoSeed() {
 let api = null;
 const S = {
   user: null, screen: "boot", hid: null, households: [], members: [], sync: "conectando",
-  casa_super: [], casa_tareas: [], casa_eventos: [], casa_mantenimiento: [], casa_vacaciones: [], casa_config: [],
+  casa_super: [], casa_tareas: [], casa_eventos: [], casa_mantenimiento: [], casa_viajes: [], casa_vacaciones: [], casa_config: [],
   sel: ls.get("casa-sel", { p: ["pollo"], s: ["arroz"], v: ["brocoli", "zanahoria"] }),
 };
 const VIEWS = ["inicio", "comida", "super", "agenda", "vacaciones", "casa"];
@@ -509,9 +510,9 @@ function vCasa() {
   </div></main>`;
 }
 
-/* ---------- vacaciones ---------- */
-const VAC_CATS = ["Documentos", "Ropa", "Niña", "Aseo personal", "Botiquín", "Electrónicos", "Playa y paseo", "Antes de salir de casa", "Otros"];
-const VAC_EMOJI = { "Documentos": "🪪", "Ropa": "👕", "Niña": "🧸", "Aseo personal": "🪥", "Botiquín": "🩹", "Electrónicos": "🔌", "Playa y paseo": "🏖️", "Antes de salir de casa": "🏠", "Otros": "📦" };
+/* ---------- vacaciones (un checklist por viaje) ---------- */
+const VAC_CATS = ["Documentos", "Ropa", "Niña", "Aseo personal", "Botiquín", "Playa y paseo", "Electrónicos", "Equipaje y transporte", "Mascota", "Navidad", "Antes de salir de casa", "Otros"];
+const VAC_EMOJI = { "Documentos": "🪪", "Ropa": "👕", "Niña": "🧸", "Aseo personal": "🪥", "Botiquín": "🩹", "Electrónicos": "🔌", "Playa y paseo": "🏖️", "Equipaje y transporte": "🧳", "Mascota": "🐶", "Navidad": "🎄", "Antes de salir de casa": "🏠", "Otros": "📦" };
 const VAC_SUGERIDA = {
   "Documentos": ["Identificaciones (INE)", "Pasaportes (si salen del país)", "Reservaciones de hotel y vuelos", "Tarjetas y algo de efectivo", "Credencial del seguro médico", "Licencia de manejo"],
   "Ropa": ["Ropa para cada día", "Pijamas", "Ropa interior y calcetines", "Suéter o chamarra", "Zapatos cómodos", "Sandalias"],
@@ -522,51 +523,66 @@ const VAC_SUGERIDA = {
   "Playa y paseo": ["Trajes de baño", "Bloqueador solar", "Lentes de sol y gorras", "Toallas de playa"],
   "Antes de salir de casa": ["Sacar la basura", "Vaciar lo que se eche a perder del refri", "Encargar las plantas", "Cerrar el gas y las llaves de agua", "Desconectar aparatos", "Cerrar ventanas y puertas con llave"],
 };
-let vacOcultar = false;
+let vacOcultar = false, vacNuevo = false, vacEditar = false, vacSel = ls.get("casa-viaje", null);
 const cfg = () => S.casa_config[0] || {};
-function vacResumen() {
-  const all = S.casa_vacaciones, done = all.filter(i => i.hecho).length;
-  const f = cfg().viaje_fecha, dias = f ? daysBetween(TODAY, parse(f)) : null;
-  return { total: all.length, done, falta: all.length - done, dias, destino: (cfg().viaje_destino || "").trim() };
+const viajesOrden = () => S.casa_viajes.slice().sort((a, b) => (a.fecha || "9999").localeCompare(b.fecha || "9999") || a.created_at.localeCompare(b.created_at));
+function viajeProximo() { const v = viajesOrden(); return v.find(x => (x.fecha_fin || x.fecha || "9999") >= iso(TODAY)) || v[v.length - 1] || null; }
+function viajeActual() { return S.casa_viajes.find(v => v.id === vacSel) || viajeProximo(); }
+const itemsDe = v => v ? S.casa_vacaciones.filter(i => i.viaje_id === v.id) : [];
+function vacResumen(v) {
+  const all = itemsDe(v), done = all.filter(i => i.hecho).length;
+  const dias = v && v.fecha ? daysBetween(TODAY, parse(v.fecha)) : null;
+  const enViaje = v && v.fecha && iso(TODAY) >= v.fecha && iso(TODAY) <= (v.fecha_fin || v.fecha);
+  return { total: all.length, done, falta: all.length - done, dias, enViaje, destino: v ? v.destino : "" };
 }
+const fechasViaje = v => !v.fecha ? "Sin fecha" : v.fecha_fin && v.fecha_fin !== v.fecha ? `${fmtShort(parse(v.fecha))} – ${fmtShort(parse(v.fecha_fin))}` : fmtShort(parse(v.fecha));
 function vacCardInicio() {
-  const r = vacResumen();
-  if (!r.total && r.dias === null) return "";
-  if (r.dias !== null && r.dias < 0 && !r.falta) return "";
-  return `<section class="card"><div class="tile-head"><h3><i style="background:var(--c-vac)"></i>Vacaciones${r.destino ? ": " + esc(r.destino) : ""}</h3><button class="link" data-go="vacaciones">Ver lista</button></div>
-    <div class="row between"><span>${r.dias === null ? "" : r.dias > 0 ? `Faltan <b>${r.dias}</b> ${r.dias === 1 ? "día" : "días"}` : r.dias === 0 ? "<b>¡Hoy salen!</b>" : "Ya están de viaje"}</span><span class="pill ${r.falta ? "p-warn" : "p-ok"}">${r.done} de ${r.total} listos</span></div>
-    <div class="bar-p"><i style="width:${r.total ? r.done / r.total * 100 : 0}%;background:var(--c-vac)"></i></div></section>`;
+  const v = viajeProximo(); if (!v) return "";
+  const r = vacResumen(v);
+  if (r.dias !== null && r.dias < 0 && !r.enViaje) return "";
+  return `<section class="card"><div class="tile-head"><h3><i style="background:var(--c-vac)"></i>Viaje: ${esc(v.destino)}</h3><button class="link" data-viaje="${v.id}">Ver lista</button></div>
+    <div class="row between"><span>${r.enViaje ? "¡Están de viaje!" : r.dias === null ? esc(fechasViaje(v)) : r.dias > 0 ? `Faltan <b>${r.dias}</b> ${r.dias === 1 ? "día" : "días"}` : "<b>¡Hoy salen!</b>"}</span>${r.total ? `<span class="pill ${r.falta ? "p-warn" : "p-ok"}">${r.done} de ${r.total} listos</span>` : ""}</div>
+    ${r.total ? `<div class="bar-p"><i style="width:${r.done / r.total * 100}%;background:var(--c-vac)"></i></div>` : ""}</section>`;
+}
+function viajeForm(v) {
+  return `<form class="card addform" id="${v ? "viajeEdit" : "viajeNuevo"}"><div class="label">${v ? "Editar viaje" : "Nuevo viaje"}</div>
+    <input type="text" id="vDestino" placeholder="¿A dónde van? Ej. Huatulco" value="${esc(v ? v.destino : "")}" autocomplete="off" required>
+    <div class="two"><div class="field"><label for="vFecha">Salen</label><input type="date" id="vFecha" value="${esc(v && v.fecha || "")}"></div><div class="field"><label for="vFin">Regresan</label><input type="date" id="vFin" value="${esc(v && v.fecha_fin || "")}"></div></div>
+    ${v ? "" : `<label class="check" style="border:0;padding:4px 0"><input type="checkbox" id="vSug" checked><span class="t">Empezar con la lista sugerida</span></label>`}
+    <div class="row"><button class="btn">${v ? "Guardar" : "Crear viaje"}</button><button class="btn soft" type="button" id="vacCancel">Cancelar</button>${v ? `<button class="link" type="button" id="vacBorrarViaje" style="color:var(--bad);margin-left:auto">Borrar viaje</button>` : ""}</div></form>`;
 }
 function vVacaciones() {
-  const r = vacResumen(), pct = r.total ? Math.round(r.done / r.total * 100) : 0;
-  const titulo = r.total && !r.falta ? "¡Todo listo! 🎉" : r.dias === null ? "Lista de viaje" : r.dias > 1 ? `Faltan ${r.dias} días` : r.dias === 1 ? "¡Mañana se van!" : r.dias === 0 ? "¡Hoy salen!" : "¡Buen viaje!";
+  const viajes = viajesOrden(), v = viajeActual(), r = vacResumen(v), pct = r.total ? Math.round(r.done / r.total * 100) : 0;
+  const tabs = `<div class="filter" role="tablist" aria-label="Viajes">${viajes.map(x => `<button role="tab" data-viaje="${x.id}" aria-pressed="${!vacNuevo && v && x.id === v.id}">${esc(x.destino)}</button>`).join("")}<button id="vacNuevoBtn" aria-pressed="${vacNuevo}">+ Nuevo viaje</button></div>`;
+  if (!v || vacNuevo) return hero("vacaciones", "Vacaciones", viajes.length ? "Nuevo viaje" : "¿A dónde van?", "Cada viaje tiene su propia lista para palomear juntos.") + `<main class="gut"><div class="wrap pull stack">${viajes.length ? tabs : ""}${viajeForm(null)}</div></main>`;
+  const titulo = r.total && !r.falta ? "¡Todo listo! 🎉" : r.enViaje ? "¡Buen viaje!" : r.dias === null ? v.destino : r.dias > 1 ? `Faltan ${r.dias} días` : r.dias === 1 ? "¡Mañana se van!" : r.dias === 0 ? "¡Hoy salen!" : "Ya regresaron";
   const lead = r.total ? `${r.done} de ${r.total} cosas listas${r.falta ? `, faltan ${r.falta}` : ""}.` : "Arma la lista de lo que necesitan llevar y palomeen juntos.";
-  const cats = VAC_CATS.concat([...new Set(S.casa_vacaciones.map(i => i.categoria))].filter(c => !VAC_CATS.includes(c)));
-  const grupos = cats.map(c => { const it = S.casa_vacaciones.filter(i => i.categoria === c).sort((a, b) => a.created_at.localeCompare(b.created_at)); return [c, it]; }).filter(([, it]) => it.length);
+  const its = itemsDe(v);
+  const cats = VAC_CATS.concat([...new Set(its.map(i => i.categoria))].filter(c => !VAC_CATS.includes(c)));
+  const grupos = cats.map(c => [c, its.filter(i => i.categoria === c).sort((a, b) => a.created_at.localeCompare(b.created_at))]).filter(([, it]) => it.length);
   const n = nina();
   const item = i => `<label class="check ${i.hecho ? "done" : ""}"><input type="checkbox" data-vac="${i.id}" ${i.hecho ? "checked" : ""}><span class="t">${esc(i.texto)}</span><button class="x" data-del="casa_vacaciones:${i.id}" aria-label="Borrar">×</button></label>`;
-  return hero("vacaciones", r.destino ? `Vacaciones · ${r.destino}` : "Vacaciones", titulo, lead) + `<main class="gut"><div class="wrap pull stack">
-    ${r.total ? `<section class="card"><div class="row between"><b style="font-family:var(--f-display);font-size:1.6rem">${pct}%</b><span class="muted small">${r.done} de ${r.total} listos</span></div><div class="bar-p" style="height:12px"><i style="width:${pct}%;background:var(--sec)"></i></div></section>` : ""}
-    <form class="card addform" id="viajeForm"><div class="label">El viaje</div>
-      <div class="two"><input type="text" id="vDestino" placeholder="¿A dónde van?" value="${esc(r.destino)}" autocomplete="off"><input type="date" id="vFecha" value="${esc(cfg().viaje_fecha || "")}" aria-label="Fecha de salida"></div>
-      <button class="btn soft sm" style="justify-self:start">Guardar viaje</button></form>
+  return hero("vacaciones", `${v.destino} · ${fechasViaje(v)}`, titulo, lead) + `<main class="gut"><div class="wrap pull stack">
+    ${tabs}
+    ${vacEditar ? viajeForm(v) : `<section class="card"><div class="row between"><b style="font-family:var(--f-display);font-size:1.6rem">${pct}%</b><span class="row" style="gap:12px"><span class="muted small">${r.done} de ${r.total} listos</span><button class="link" id="vacEditarBtn">Editar viaje</button></span></div><div class="bar-p" style="height:12px"><i style="width:${pct}%;background:var(--sec)"></i></div></section>`}
     <form class="card addform" id="vacForm">
-      <input type="text" id="vacText" placeholder="Agregar a la lista… ej. Cargador de la cámara" autocomplete="off" enterkeyhint="done">
-      <div class="two"><select id="vacCat" aria-label="Categoría">${VAC_CATS.map(c => `<option>${c}</option>`).join("")}</select><button class="btn">Agregar</button></div>
+      <input type="text" id="vacText" placeholder="Agregar a la lista de ${esc(v.destino)}…" autocomplete="off" enterkeyhint="done">
+      <div class="two"><select id="vacCat" aria-label="Categoría">${VAC_CATS.map(c => `<option value="${c}">${VAC_EMOJI[c]} ${c === "Niña" && n ? esc(n) : c}</option>`).join("")}</select><button class="btn">Agregar</button></div>
     </form>
     ${r.total ? `<div class="filter"><button id="vacToggle" aria-pressed="${vacOcultar}">${vacOcultar ? "Mostrar todo" : "Ocultar lo que ya está listo"}</button></div>` : ""}
     ${grupos.length ? grupos.map(([c, it]) => { const d = it.filter(i => i.hecho).length, vis = vacOcultar ? it.filter(i => !i.hecho) : it;
       return `<section class="card"><div class="row between"><h3>${VAC_EMOJI[c] || "📦"} ${esc(c === "Niña" && n ? n : c)}</h3><span class="pill ${d === it.length ? "p-ok" : "p-both"}">${d}/${it.length}</span></div>
         ${vis.length ? vis.map(item).join("") : `<div class="empty">✔ Todo listo en esta parte.</div>`}</section>`; }).join("")
-      : `<section class="card stack"><div class="empty" style="padding:0">La lista está vacía. Empiecen con una lista sugerida (después pueden quitar o agregar cosas) o agreguen sus propias cosas arriba.</div><button class="btn" id="vacSugerida">Usar lista sugerida</button></section>`}
-    ${r.total ? `<section class="card stack"><div class="label">Para el siguiente viaje</div>
-      <div class="row"><button class="btn soft sm" id="vacReset">Desmarcar todo</button><button class="btn soft sm" id="vacSugerida">Agregar lo sugerido que falte</button><button class="link" id="vacBorrar" style="color:var(--bad)">Borrar la lista</button></div></section>` : ""}
+      : `<section class="card stack"><div class="empty" style="padding:0">La lista de ${esc(v.destino)} está vacía. Empiecen con la lista sugerida (después pueden quitar o agregar cosas) o agreguen sus propias cosas arriba.</div><button class="btn" id="vacSugerida">Usar lista sugerida</button></section>`}
+    ${r.total ? `<section class="card stack"><div class="label">Más opciones</div>
+      <div class="row"><button class="btn soft sm" id="vacReset">Desmarcar todo</button><button class="btn soft sm" id="vacSugerida">Agregar lo sugerido que falte</button><button class="link" id="vacBorrar" style="color:var(--bad)">Vaciar la lista</button></div></section>` : ""}
   </div></main>`;
 }
-async function vacSugerida() {
-  const have = new Set(S.casa_vacaciones.map(i => i.texto.toLowerCase()));
+async function vacSugerida(viaje) {
+  const v = viaje || viajeActual(); if (!v) return;
+  const have = new Set(itemsDe(v).map(i => i.texto.toLowerCase()));
   const rows = [];
-  Object.entries(VAC_SUGERIDA).forEach(([c, xs]) => xs.forEach(t => { if (!have.has(t.toLowerCase())) rows.push({ household_id: S.hid, texto: t, categoria: c, hecho: false }); }));
+  Object.entries(VAC_SUGERIDA).forEach(([c, xs]) => xs.forEach(t => { if (!have.has(t.toLowerCase())) rows.push({ household_id: S.hid, viaje_id: v.id, texto: t, categoria: c, hecho: false }); }));
   if (!rows.length) return toast("Ya tienen todo lo sugerido");
   try { const out = await api.insertMany("casa_vacaciones", rows); S.casa_vacaciones = S.casa_vacaciones.concat(out); render(); toast(`${rows.length} cosas agregadas a la lista`); }
   catch (e) { toast("No se pudo agregar la lista"); loadAll(); }
@@ -749,6 +765,7 @@ document.addEventListener("click", async e => {
   if (d.go) { e.preventDefault(); return go(d.go, d.sub); }
   if (d.sub) { sub[view] = d.sub; return render(); }
   if (d.tema) return setTema(d.tema);
+  if (d.viaje) { vacSel = d.viaje; ls.set("casa-viaje", vacSel); vacNuevo = false; vacEditar = false; return view === "vacaciones" ? render() : go("vacaciones"); }
   if (d.evmulti) { evMulti = d.evmulti === "1"; return render(); }
   if (d.emoji) { evEmoji = evEmoji === d.emoji ? null : d.emoji; return render(); }
   if (d.auth) { authTab = d.auth; authMsg = ""; return render(); }
@@ -769,8 +786,12 @@ document.addEventListener("click", async e => {
     case "prevM": case "nextM": calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (b.id === "prevM" ? -1 : 1), 1); return render();
     case "vacToggle": vacOcultar = !vacOcultar; return render();
     case "vacSugerida": return vacSugerida();
-    case "vacReset": if (!confirm("¿Desmarcar todo para empezar un viaje nuevo?")) return; S.casa_vacaciones.forEach(i => i.hecho = false); render(); return write(() => api.updateWhere("casa_vacaciones", S.hid, { hecho: false }), "Lista lista para el siguiente viaje");
-    case "vacBorrar": if (!confirm("¿Borrar toda la lista de vacaciones?")) return; S.casa_vacaciones = []; render(); return write(() => api.removeWhere("casa_vacaciones", S.hid), "Lista borrada");
+    case "vacNuevoBtn": vacNuevo = true; vacEditar = false; return render();
+    case "vacEditarBtn": vacEditar = true; return render();
+    case "vacCancel": vacNuevo = false; vacEditar = false; return render();
+    case "vacBorrarViaje": { const v = viajeActual(); if (!v || !confirm(`¿Borrar el viaje a ${v.destino} y su lista?`)) return; vacEditar = false; vacSel = null; ls.del("casa-viaje"); S.casa_vacaciones = S.casa_vacaciones.filter(i => i.viaje_id !== v.id); return del("casa_viajes", v.id, "Viaje borrado"); }
+    case "vacReset": { const its = itemsDe(viajeActual()); if (!confirm("¿Desmarcar todo en esta lista?")) return; its.forEach(i => i.hecho = false); render(); return write(() => api.updateIn("casa_vacaciones", its.map(i => i.id), { hecho: false }), "Lista desmarcada"); }
+    case "vacBorrar": { const v = viajeActual(), ids = itemsDe(v).map(i => i.id); if (!confirm(`¿Vaciar la lista de ${v.destino}?`)) return; S.casa_vacaciones = S.casa_vacaciones.filter(i => !ids.includes(i.id)); render(); return write(() => api.removeIn("casa_vacaciones", ids), "Lista vaciada"); }
     case "openSheet": case "openSheet2": await refreshPushState(); return openSheet();
     case "saveNina": { const n = $("#ninaName").value.trim(); S.casa_config = [Object.assign({ household_id: S.hid }, S.casa_config[0], { nina_nombre: n || null })]; closeSheet(); render(); return write(() => api.saveConfig(S.hid, { nina_nombre: n || null }), "Nombre guardado"); }
     case "pushOn": return enablePush();
@@ -811,11 +832,19 @@ document.addEventListener("submit", async e => {
     clear("evText"); calSel = dt; const em = evEmoji; evEmoji = null;
     return add("casa_eventos", { fecha: dt, fecha_fin: fin && fin > dt ? fin : null, hora: evMulti ? null : ($("#evTime").value || null), texto: v, tipo: $("#evCat").value, emoji: em }, fin && fin > dt ? `Evento agregado: ${daysBetween(parse(dt), parse(fin)) + 1} días` : "Evento agregado");
   }
-  if (f === "vacForm") { const v = val("vacText"); if (!v) return; clear("vacText"); return add("casa_vacaciones", { texto: v, categoria: $("#vacCat").value, hecho: false }); }
-  if (f === "viajeForm") {
-    const p = { viaje_destino: val("vDestino") || null, viaje_fecha: $("#vFecha").value || null };
-    S.casa_config = [Object.assign({ household_id: S.hid }, cfg(), p)]; render();
-    return write(() => api.saveConfig(S.hid, p), "Viaje guardado");
+  if (f === "vacForm") { const v = val("vacText"), vj = viajeActual(); if (!v || !vj) return; clear("vacText"); return add("casa_vacaciones", { viaje_id: vj.id, texto: v, categoria: $("#vacCat").value, hecho: false }); }
+  if (f === "viajeNuevo" || f === "viajeEdit") {
+    const destino = val("vDestino"), fecha = $("#vFecha").value || null; let fin = $("#vFin").value || null;
+    if (!destino) return;
+    if (fin && fecha && fin < fecha) return toast("El regreso debe ser después de la salida");
+    if (fin && !fecha) fin = null;
+    if (f === "viajeEdit") { vacEditar = false; return patch("casa_viajes", viajeActual().id, { destino, fecha, fecha_fin: fin }, "Viaje guardado"); }
+    const id = uuid(), sug = $("#vSug").checked;
+    vacNuevo = false; vacSel = id; ls.set("casa-viaje", id);
+    await add("casa_viajes", { id, destino, fecha, fecha_fin: fin }, `Viaje a ${destino} creado`);
+    const nv = S.casa_viajes.find(x => x.id === id);
+    if (nv && sug) await vacSugerida(nv);
+    return;
   }
   if (f === "mtEditForm") {
     const id = e.target.dataset.id, texto = val("meText"); if (!texto) return;
