@@ -655,3 +655,24 @@ html.big-text body { zoom: 1.15; }
 .tour-step { margin: 10px 0 0; }
 .help-sheet .sheet-head { display: grid; grid-template-columns: 1fr auto 1fr; }
 .help-sheet .sheet-head .link { justify-self: end; }
+
+/* ---------- Signos vitales ---------- */
+.vital-types { margin: 10px 0; }
+.vital-last { text-align: center; }
+.vital-big { font-size: 34px; font-weight: 800; margin: 6px 0; letter-spacing: -.5px; }
+.vtag { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; vertical-align: middle; }
+.vtag.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.vtag.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: #b57d00; }
+.vtag.bad { background: color-mix(in srgb, var(--bad) 15%, transparent); color: var(--bad); }
+.vital-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left;
+  background: none; border: none; border-top: 1px solid var(--line); padding: 10px 0; color: var(--text); font: inherit; cursor: pointer; }
+.vital-row:first-of-type { border-top: none; }
+.vital-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.vital-grid .field > span { font-size: 12px; }
+.vchart { width: 100%; height: auto; display: block; }
+.vchart .grid { stroke: var(--line); stroke-width: 1; }
+.vchart .ax { fill: var(--muted); font-size: 10px; }
+.vlegend { display: flex; gap: 14px; justify-content: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.vlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+#vital-form .for-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.danger-text { color: var(--bad); }

@@ -46,6 +46,7 @@ let state = {
   profiles: [],           // personas: { id, name, color, cloud, alarms }
   currentProfile: "all",  // "all" o el id de una persona
   members: {},            // perfil compartido -> miembros
+  vitals: [],             // signos vitales: { id, profileId, type, at, ... }
   sync: { cursors: {}, outbox: [], uploaded: {} }
 };
 
@@ -366,7 +367,7 @@ function showAlarm(list) {
       <div class="dose-name">${FORM_ICON[d.med.form] || "💊"} ${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
       <div class="muted small">${d.time} · ${doseText(d.med)}${d.med.food ? " · " + esc(d.med.food) : ""}</div>
       <div class="btn-row">
-        <button class="btn" data-alarm="take" data-key="${esc(d.key)}">✓ Tomada</button>
+        <button class="btn" data-alarm="take" data-key="${esc(d.key)}">✓ Marcar tomada</button>
         <button class="btn warn" data-alarm="snooze" data-key="${esc(d.key)}">⏱ ${state.settings.snoozeMin} min</button>
         <button class="btn ghost" data-alarm="skip" data-key="${esc(d.key)}">Omitir</button>
       </div>
@@ -404,6 +405,7 @@ function renderAll() {
   renderMeds();
   if (currentView === "progress") renderProgress();
   if (currentView === "reports") renderReports();
+  if (currentView === "vitals") renderVitals();
   renderNotifUI();
 }
 
@@ -471,7 +473,7 @@ function renderToday() {
       ${overdue.map(d => `
         <div class="overdue-row">
           <span><b>${d.time}</b> · ${esc(whoPrefix(d.med))}${esc(d.med.name)}</span>
-          <button class="btn small" data-quick="${esc(d.key)}">✓ Tomada</button>
+          <button class="status late" data-quick="${esc(d.key)}" aria-label="Marcar como tomada">✓</button>
         </div>`).join("")}
     </div>` : "";
 
@@ -666,12 +668,13 @@ function renderNotifUI() {
 function showView(v) {
   currentView = v;
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("active", s.id === "view-" + v));
-  const tab = v === "reports" ? "progress" : v;
+  const tab = v === "reports" || v === "vitals" ? "progress" : v;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === tab));
   document.querySelectorAll(".prog-seg button").forEach(b => b.classList.toggle("active", b.dataset.go === v));
   document.getElementById("btn-add-med").classList.toggle("hidden", v !== "today" && v !== "meds");
   if (v === "progress") renderProgress();
   if (v === "reports") renderReports();
+  if (v === "vitals") renderVitals();
   window.scrollTo(0, 0);
 }
 
@@ -1447,6 +1450,7 @@ loadSettingsUI();
 renderAll();
 registerSW().then(() => { handleUrlAction(); scheduleFutureNotifications(); });
 if (NATIVE) nativeInit();
+showAppVersion();
 syncInit();
 checkReminders();
 setInterval(tick, 20000);

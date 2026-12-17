@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "810023951166",
+    "project_id": "medihora-29704",
+    "storage_bucket": "medihora-29704.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:810023951166:android:b90191a94bb30f3d512a6f",
+        "android_client_info": {
+          "package_name": "com.alexoro.medihora"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB3zMaxw2DXIpN1Dy4EcjtnpQ_j9FbaZvY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
