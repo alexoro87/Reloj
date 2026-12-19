@@ -1,6 +1,7 @@
 // Casa en Orden: avisos push (Edge Function "casa-notify" en el proyecto Finanzas Casa).
 // Modos (POST JSON):
-//   { type: 'tick' }                 <- pg_cron cada 5 min: resumen diario (8:00 CDMX)
+//   { type: 'tick' }                 <- pg_cron cada 5 min: resumen diario (8:00 CDMX) y
+//                                       recordatorio de tareas sin marcar (12:00, 17:00 y 20:00 CDMX)
 //   { type: 'test' } + Authorization <- botón "Probar" en Ajustes (solo al usuario que lo pide)
 // No requiere JWT: todo se calcula en el servidor y cada aviso se envía una sola vez
 // (claim_notification con llaves 'casa:...'), así que llamarla de más no genera avisos repetidos.
@@ -62,6 +63,34 @@ async function claim(household: string, key: string): Promise<boolean> {
 async function households(): Promise<string[]> {
   const { data } = await sb.from('casa_push_subscriptions').select('household_id')
   return [...new Set((data ?? []).map((r) => r.household_id as string))]
+}
+
+// ---- recordatorio de tareas de la semana sin marcar (12:00, 17:00 y 20:00 CDMX) ----
+const HORAS_RECORDATORIO = [12, 17, 20]
+async function pendientes(hids: string[]) {
+  const { date, hour } = mxParts()
+  if (!HORAS_RECORDATORIO.includes(hour)) return 0 // solo dentro de esa hora: si el servidor se atrasa no manda avisos viejos
+  const dia = (new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7
+  const lunes = addDaysISO(date, -dia) // las tareas se marcan con el lunes de la semana (hecho_semana)
+  let sent = 0
+  for (const hid of hids) {
+    if (!(await claim(hid, `pend:${date}:${hour}`))) continue
+    const { data: tareas } = await sb.from('casa_tareas').select('texto, asignado, hecho_semana').eq('household_id', hid).eq('dia', dia)
+    const sinMarcar = (tareas ?? []).filter((t) => t.hecho_semana !== lunes)
+    if (!sinMarcar.length) continue
+    const { data: miembros } = await sb.from('household_members').select('user_id').eq('household_id', hid)
+    for (const mb of miembros ?? []) {
+      const mias = sinMarcar.filter((t) => !t.asignado || t.asignado === mb.user_id).map((t) => t.texto)
+      if (!mias.length) continue
+      const cuando = hour === 20 ? 'Aún te falta hoy' : 'Te falta marcar'
+      sent += await sendTo({ household_id: hid, user_id: mb.user_id }, {
+        title: `⏰ ${cuando} (${mias.length})`,
+        body: mias.join(', ') + '. Márcalas como hechas en la app.',
+        url: '#agenda', tag: 'tareas-pendientes',
+      })
+    }
+  }
+  return sent
 }
 
 // ---- resumen diario (8:00 CDMX) ----
@@ -145,7 +174,7 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}))
     let result: unknown
-    if (body.type === 'tick') { const hids = await households(); result = { daily: await diario(hids) } }
+    if (body.type === 'tick') { const hids = await households(); result = { daily: await diario(hids), pendientes: await pendientes(hids) } }
     else if (body.type === 'test') result = await handleTest(req)
     else return new Response(JSON.stringify({ error: 'Solicitud inválida' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } })
     return new Response(JSON.stringify(result), { headers: { ...cors, 'Content-Type': 'application/json' } })

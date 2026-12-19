@@ -679,7 +679,7 @@ function openSheet() {
       <div class="field"><label>Colores de la app</label>${temaPicker()}</div>
       <div class="field"><label for="ninaName">Nombre de tu hija</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="ninaName" placeholder="Ej. Sofía" value="${esc(nina())}"><button class="btn sm" id="saveNina" style="background:var(--ink);color:var(--bg)">Guardar</button></div></div>
       <div class="field"><label>Avisos en este teléfono</label>
-        <div class="small muted">Resumen a las 8:00: eventos de hoy y mañana, tus tareas del día, pendientes de la casa y cuenta regresiva de las vacaciones.</div>
+        <div class="small muted">Resumen a las 8:00: eventos de hoy y mañana, tus tareas del día, pendientes de la casa y cuenta regresiva de los viajes. Si a las 12:00, 5:00 pm u 8:00 pm todavía no marcas tus tareas del día, te lo recordamos.</div>
         <div class="row">${pushOn ? `<span class="pill p-ok">Activados</span><button class="btn soft sm" id="pushTest" style="background:var(--sunk);color:var(--ink)">Probar</button><button class="link" id="pushOff" style="color:var(--bad)">Desactivar</button>` : `<button class="btn sm" id="pushOn" style="background:var(--c-inicio);color:#fff">🔔 Activar avisos</button>`}</div></div>
       <div class="field"><label for="myName">Tu nombre en la app</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="myName" value="${esc(m ? m.display_name : "")}"><button class="btn sm" id="saveName" style="background:var(--ink);color:var(--bg)">Guardar</button></div></div>
       ${api.kind === "supa" && h && h.code ? `<div class="field"><label>Código para invitar a tu esposa</label><div class="code">${esc(h.code)}</div>
