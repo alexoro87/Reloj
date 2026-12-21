@@ -149,6 +149,7 @@
       <div id="rep-empty" class="empty hidden"><div class="big">📊</div><p>Agrega un medicamento para ver reportes.</p></div>
 
       <div id="rep-body">
+        <p class="rep-summary" id="rep-summary"></p>
         <div class="stats">
           <div class="card stat"><div class="stat-num" id="rep-ontime">–</div><div class="muted small">A tiempo (±30 min)</div></div>
           <div class="card stat"><div class="stat-num" id="rep-avg">–</div><div class="muted small">Desfase promedio</div></div>
@@ -156,10 +157,16 @@
         </div>
 
         <div class="card viz">
-          <h3>Hora programada vs. hora real</h3>
-          <div class="legend">
+          <h3 id="rep-viz-title">Hora programada vs. hora real</h3>
+          <div class="legend" id="rep-legend-one">
             <span><i class="key key-plan"></i>Programada</span>
             <span><i class="key key-real"></i>Real</span>
+            <span><b class="miss-ico">✕</b>No tomada</span>
+          </div>
+          <div class="legend hidden" id="rep-legend-all">
+            <span><i class="key key-plan"></i>Horario</span>
+            <span><i class="pt-key ok"></i>A tiempo</span>
+            <span><i class="pt-key late"></i>Tarde o antes</span>
             <span><b class="miss-ico">✕</b>No tomada</span>
           </div>
           <div class="chart-wrap" id="chart-wrap">

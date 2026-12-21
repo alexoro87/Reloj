@@ -54,6 +54,12 @@ function reportPoints(med, time, days) {
   return pts;
 }
 
+// Todos los horarios juntos, ordenados por día y hora
+function reportPointsAll(med, days) {
+  return med.times.flatMap(t => reportPoints(med, t, days).map(p => ({ ...p, time: t })))
+    .sort((a, b) => a.date - b.date || a.plan - b.plan);
+}
+
 // Para el historial no importa si el medicamento está pausado hoy
 function isScheduledOnIgnoringPause(med, d) {
   return isScheduledOn({ ...med, paused: false }, d);
@@ -77,8 +83,11 @@ function syncReportFilters() {
 
   const med = state.meds.find(m => m.id === rep.medId);
   const times = med ? med.times : [];
-  if (!times.includes(rep.time)) rep.time = times[0] || null;
+  if (rep.time !== "all" && !times.includes(rep.time)) rep.time = "all";
   timeSel.innerHTML = "";
+  const oAll = document.createElement("option");
+  oAll.value = "all"; oAll.textContent = "Todos los horarios";
+  timeSel.appendChild(oAll);
   times.forEach(t => {
     const o = document.createElement("option");
     o.value = t;
@@ -99,17 +108,24 @@ function renderReports() {
   document.getElementById("rep-body").classList.toggle("hidden", !med);
   if (!med) return;
 
-  repPoints = reportPoints(med, rep.time, rep.days);
+  const all = rep.time === "all";
+  repPoints = all ? reportPointsAll(med, rep.days) : reportPoints(med, rep.time, rep.days);
   const taken = repPoints.filter(p => p.real !== null);
+  document.getElementById("rep-summary").innerHTML = repPoints.length
+    ? `Tomadas <b>${taken.length} de ${repPoints.length}</b>${repPoints.length - taken.length ? ` · <span class="late-txt">${repPoints.length - taken.length} sin tomar</span>` : ""}`
+    : "";
   const onTime = taken.filter(p => Math.abs(p.diff) <= ON_TIME_MIN).length;
   document.getElementById("rep-ontime").textContent = repPoints.length ? Math.round((onTime / repPoints.length) * 100) + "%" : "–";
   const avg = taken.length ? taken.reduce((s, p) => s + p.diff, 0) / taken.length : null;
   document.getElementById("rep-avg").textContent = fmtDiff(avg);
   document.getElementById("rep-missed").textContent = repPoints.length ? String(repPoints.length - taken.length) : "–";
 
-  document.getElementById("rep-table-title").textContent = `Detalle por día · programada a las ${rep.time}`;
+  document.getElementById("rep-table-title").textContent = all ? "Detalle por toma" : `Detalle por día · programada a las ${rep.time}`;
+  document.getElementById("rep-viz-title").textContent = all ? "Todas las tomas del día" : "Hora programada vs. hora real";
+  document.getElementById("rep-legend-all").classList.toggle("hidden", !all);
+  document.getElementById("rep-legend-one").classList.toggle("hidden", all);
   renderReportTable();
-  drawChart();
+  if (all) drawChartAll(); else drawChart();
 }
 
 function renderReportTable() {
@@ -124,7 +140,7 @@ function renderReportTable() {
   [...repPoints].reverse().forEach(p => {
     const st = statusOf(p);
     const tr = tb.insertRow();
-    const dd = `${p.date.toLocaleDateString("es", { weekday: "short" }).replace(".", "")} ${p.date.getDate()}/${p.date.getMonth() + 1}`;
+    const dd = `${p.date.toLocaleDateString("es", { weekday: "short" }).replace(".", "")} ${p.date.getDate()}/${p.date.getMonth() + 1}${p.time ? " · " + p.time : ""}`;
     [dd, p.real === null ? "–" : fmtMin(p.real), fmtDiff(p.diff)]
       .forEach(t => { tr.insertCell().textContent = t; });
     const b = document.createElement("span");
@@ -261,6 +277,120 @@ function drawChart() {
   });
 }
 
+// Gráfica "reloj del día": días abajo, horas del día a la izquierda; cada horario es una línea
+// punteada y cada toma un punto de color (verde a tiempo, naranja tarde o antes, ✕ no tomada)
+function drawChartAll() {
+  const svg = document.getElementById("chart");
+  const wrap = document.getElementById("chart-wrap");
+  document.getElementById("tip").classList.add("hidden");
+  svg.innerHTML = "";
+  const W = Math.max(280, wrap.clientWidth || 320);
+  const H = 280;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("height", H);
+  const pts = repPoints;
+  if (!pts.length) {
+    svgEl("text", { x: W / 2, y: H / 2, class: "axis", "text-anchor": "middle" }, svg).textContent = "Sin datos en este periodo";
+    chartGeom = null;
+    return;
+  }
+  const days = [...new Set(pts.map(p => p.ds))];
+  const plans = [...new Set(pts.map(p => p.plan))].sort((a, b) => a - b);
+  const M = { l: 44, r: 50, t: 12, b: 28 };
+  const iw = W - M.l - M.r, ih = H - M.t - M.b;
+  const vals = pts.flatMap(p => p.real === null ? [p.plan] : [p.plan, p.real]);
+  let lo = Math.min(...vals) - 30, hi = Math.max(...vals) + 30;
+  const span = hi - lo;
+  const step = span <= 240 ? 60 : span <= 720 ? 120 : 240;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const y = v => M.t + ih - ((v - lo) / (hi - lo)) * ih;
+  const n = days.length;
+  const x = i => M.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+
+  for (let v = lo; v <= hi; v += step) {
+    svgEl("line", { x1: M.l, x2: M.l + iw, y1: y(v), y2: y(v), class: "grid" }, svg);
+    svgEl("text", { x: M.l - 6, y: y(v) + 4, class: "axis", "text-anchor": "end" }, svg).textContent = fmtMin(v).slice(0, 5);
+  }
+  const every = Math.max(1, Math.ceil(n / 6));
+  days.forEach((ds, i) => {
+    if (i !== n - 1 && (i % every || n - 1 - i < every / 2)) return;
+    const d = parseYmd(ds);
+    svgEl("text", { x: x(i), y: H - 8, class: "axis", "text-anchor": "middle" }, svg).textContent = `${d.getDate()}/${d.getMonth() + 1}`;
+  });
+  // una línea punteada por horario, con su hora a la derecha
+  for (const pl of plans) {
+    svgEl("line", { x1: M.l, x2: M.l + iw, y1: y(pl), y2: y(pl), class: "plan" }, svg);
+    svgEl("text", { x: M.l + iw + 6, y: y(pl) + 4, class: "dlabel" }, svg).textContent = fmtMin(pl).slice(0, 5);
+  }
+  const cross = svgEl("line", { class: "cross", y1: M.t, y2: M.t + ih, x1: 0, x2: 0, visibility: "hidden" }, svg);
+  const col = ds => days.indexOf(ds);
+  const r = n > 20 ? 3.5 : 5;
+  for (const p of pts) {
+    const cx = x(col(p.ds));
+    if (p.real === null) {
+      svgEl("text", { x: cx, y: y(p.plan), class: "miss" }, svg).textContent = "✕";
+    } else {
+      const st = statusOf(p).cls;
+      svgEl("circle", { cx, cy: y(p.real), r, class: "pt " + st }, svg);
+    }
+  }
+  const hit = svgEl("rect", { x: M.l - 10, y: 0, width: iw + 20, height: H, fill: "transparent", tabindex: 0 }, svg);
+  chartGeom = { x, n, M, iw, W, cross, hit, svg };
+  let active = -1;
+  const show = i => {
+    if (i === active) return;
+    active = i;
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i));
+    cross.setAttribute("visibility", "visible");
+    showTipDay(days[i], x(i), W);
+  };
+  const hide = () => { active = -1; cross.setAttribute("visibility", "hidden"); document.getElementById("tip").classList.add("hidden"); };
+  const fromEvent = ev => {
+    const rc = svg.getBoundingClientRect();
+    const px = (ev.clientX - rc.left) * (W / rc.width);
+    const i = n === 1 ? 0 : Math.round(((px - M.l) / iw) * (n - 1));
+    return Math.max(0, Math.min(n - 1, i));
+  };
+  hit.addEventListener("pointermove", ev => show(fromEvent(ev)));
+  hit.addEventListener("pointerdown", ev => show(fromEvent(ev)));
+  hit.addEventListener("pointerleave", ev => { if (ev.pointerType === "mouse") hide(); });
+  hit.addEventListener("focus", () => show(n - 1));
+  hit.addEventListener("blur", hide);
+  hit.addEventListener("keydown", ev => {
+    if (ev.key === "ArrowLeft") { show(Math.max(0, (active < 0 ? n : active) - 1)); ev.preventDefault(); }
+    if (ev.key === "ArrowRight") { show(Math.min(n - 1, active + 1)); ev.preventDefault(); }
+    if (ev.key === "Escape") hide();
+  });
+}
+
+// Detalle de un día con todas sus tomas
+function showTipDay(ds, px, W) {
+  const tip = document.getElementById("tip");
+  const dayPts = repPoints.filter(p => p.ds === ds);
+  tip.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "t-date";
+  head.textContent = fmtDay(parseYmd(ds));
+  tip.appendChild(head);
+  for (const p of dayPts) {
+    const st = statusOf(p);
+    const r = document.createElement("div");
+    r.className = "t-row";
+    const b = document.createElement("b"); b.textContent = fmtMin(p.plan).slice(0, 5);
+    const s = document.createElement("span"); s.textContent = p.real === null ? "" : "→ " + fmtMin(p.real).slice(0, 5) + " ";
+    const badge = document.createElement("span"); badge.className = "badge " + st.cls; badge.textContent = st.txt;
+    r.append(b, s, badge);
+    tip.appendChild(r);
+  }
+  tip.classList.remove("hidden");
+  const wrapW = document.getElementById("chart-wrap").clientWidth;
+  const scale = wrapW / W;
+  const tw = tip.offsetWidth;
+  let left = px * scale + 12;
+  if (left + tw > wrapW) left = px * scale - tw - 12;
+  tip.style.left = Math.max(0, left) + "px";
+}
+
 function showTip(i, px, W) {
   const p = repPoints[i];
   const tip = document.getElementById("tip");
@@ -352,5 +482,5 @@ document.getElementById("btn-csv").onclick = exportReportCSV;
 let repResize = null;
 window.addEventListener("resize", () => {
   clearTimeout(repResize);
-  repResize = setTimeout(() => { if (currentView === "reports") drawChart(); }, 150);
+  repResize = setTimeout(() => { if (currentView === "reports") (rep.time === "all" ? drawChartAll : drawChart)(); }, 150);
 });
