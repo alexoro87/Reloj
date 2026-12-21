@@ -81,7 +81,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
 
   // Datos por medicamento y horario
   const sections = [];
-  for (const med of meds) for (const t of med.times) sections.push({ med, time: t, points: reportPoints(med, t, days) });
+  for (const med of meds) sections.push({ med, points: reportPointsAll(med, days) });
   const all = summarize(sections.flatMap(s => s.points));
 
   /* Encabezado */
@@ -118,8 +118,8 @@ async function buildReportPdf({ days, medIds, table, photos }) {
 
   font(8.5, "normal", PDF_COLORS.muted);
   doc.text(doc.splitTextToSize(pdfText(
-    `En cada gráfica, la línea azul punteada es la hora programada y la línea naranja la hora real en que se registró la toma. ` +
-    `Un punto por encima de la línea azul indica que se tomó más tarde; por debajo, antes. La X roja marca tomas omitidas o no registradas. ` +
+    `En cada gráfica, cada línea azul punteada es un horario programado y cada punto la hora real en que se registró la toma: ` +
+    `verde si fue a tiempo, naranja si fue más tarde (arriba de su línea) o antes (abajo). La X roja marca tomas omitidas o no registradas. ` +
     `Se considera "a tiempo" una diferencia de hasta ${ON_TIME_MIN} minutos.`), CW), ML, y);
   y += 13;
 
@@ -130,7 +130,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
 
   /* Secciones */
   for (const sec of sections) {
-    const { med, time, points } = sec;
+    const { med, points } = sec;
     const s = summarize(points);
     ensure(37 + 62);
     // título
@@ -141,7 +141,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
     font(13, "bold");
     text(`${whoPrefix(med)}${med.name}${med.strength ? " " + med.strength : ""}`, ML, y);
     font(11, "bold", PDF_COLORS.brand);
-    text(`Toma de las ${time}`, ML + CW, y, { align: "right" });
+    text(`${med.times.length > 1 ? "Horarios" : "Horario"}: ${med.times.join(", ")}`, ML + CW, y, { align: "right" });
     y += 5;
     font(9, "normal", PDF_COLORS.muted);
     const details = [doseText(med), med.food, freqText(med), med.paused ? "En pausa" : "", med.notes].filter(Boolean).join(" · ");
@@ -156,7 +156,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
     y += 9;
 
     if (points.length) {
-      drawPdfChart(doc, points, ML, y, CW, 56);
+      drawPdfChartAll(doc, points, ML, y, CW, 56);
       y += 62;
       if (table) y = drawPdfTable(doc, points, y, { ML, CW, BOTTOM });
     }
@@ -301,14 +301,76 @@ function drawPdfChart(doc, pts, X, Y, W, H) {
   doc.text("No tomada", lx + 5, ly);
 }
 
+// Gráfica "reloj del día": una línea punteada por horario y un punto de color por toma
+function drawPdfChartAll(doc, pts, X, Y, W, H) {
+  const pl = 13, pr = 12, pt = 3, pb = 8;
+  const ix = X + pl, iy = Y + pt, iw = W - pl - pr, ih = H - pt - pb;
+  const days = [...new Set(pts.map(p => p.ds))];
+  const plans = [...new Set(pts.map(p => p.plan))].sort((a, b) => a - b);
+  const vals = pts.flatMap(p => p.real === null ? [p.plan] : [p.plan, p.real]);
+  let lo = Math.min(...vals) - 30, hi = Math.max(...vals) + 30;
+  const span = hi - lo;
+  const step = span <= 240 ? 60 : span <= 720 ? 120 : 240;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const n = days.length;
+  const fy = v => iy + ih - ((v - lo) / (hi - lo)) * ih;
+  const fx = i => ix + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...PDF_COLORS.muted);
+  doc.setDrawColor(...PDF_COLORS.line); doc.setLineWidth(0.2); doc.setLineDashPattern([], 0);
+  for (let v = lo; v <= hi; v += step) {
+    doc.line(ix, fy(v), ix + iw, fy(v));
+    doc.text(fmtMin(v).slice(0, 5), ix - 2, fy(v) + 1, { align: "right" });
+  }
+  const every = Math.max(1, Math.ceil(n / 10));
+  days.forEach((ds, i) => {
+    if (i !== n - 1 && (i % every || n - 1 - i < every / 2)) return;
+    const d = parseYmd(ds);
+    doc.text(`${d.getDate()}/${d.getMonth() + 1}`, fx(i), Y + H - 2, { align: "center" });
+  });
+  doc.setDrawColor(...PDF_COLORS.plan); doc.setLineWidth(0.5); doc.setLineDashPattern([1.6, 1.1], 0);
+  for (const p of plans) {
+    doc.line(ix, fy(p), ix + iw, fy(p));
+  }
+  doc.setLineDashPattern([], 0);
+  doc.setTextColor(...PDF_COLORS.plan); doc.setFont("helvetica", "bold");
+  for (const p of plans) doc.text(fmtMin(p).slice(0, 5), ix + iw + 1.5, fy(p) + 1);
+  const r = n > 20 ? 0.8 : 1.1;
+  for (const p of pts) {
+    const cx = fx(days.indexOf(p.ds));
+    if (p.real === null) {
+      const c = 1.1, cy = fy(p.plan);
+      doc.setDrawColor(...PDF_COLORS.miss); doc.setLineWidth(0.5);
+      doc.line(cx - c, cy - c, cx + c, cy + c); doc.line(cx - c, cy + c, cx + c, cy - c);
+    } else {
+      const k = pdfStatus(p).key;
+      doc.setFillColor(255, 255, 255); doc.circle(cx, fy(p.real), r + 0.35, "F");
+      doc.setFillColor(...(k === "ok" ? [34, 160, 107] : [232, 163, 23])); doc.circle(cx, fy(p.real), r, "F");
+    }
+  }
+  // leyenda
+  const ly = Y - 3;
+  doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(...PDF_COLORS.muted);
+  let lx = X + W - 98;
+  doc.setDrawColor(...PDF_COLORS.plan); doc.setLineWidth(0.6); doc.setLineDashPattern([1.6, 1.1], 0);
+  doc.line(lx, ly - 1, lx + 6, ly - 1); doc.setLineDashPattern([], 0);
+  doc.text("Horario", lx + 7.5, ly); lx += 20;
+  doc.setFillColor(34, 160, 107); doc.circle(lx + 1, ly - 1, 1, "F"); doc.text("A tiempo", lx + 3, ly); lx += 19;
+  doc.setFillColor(232, 163, 23); doc.circle(lx + 1, ly - 1, 1, "F"); doc.text("Tarde o antes", lx + 3, ly); lx += 26;
+  doc.setDrawColor(...PDF_COLORS.miss); doc.setLineWidth(0.5);
+  doc.line(lx + 1, ly - 2.1, lx + 3.2, ly + 0.1); doc.line(lx + 1, ly + 0.1, lx + 3.2, ly - 2.1);
+  doc.text("No tomada", lx + 5, ly);
+}
+
 // Tabla en dos columnas para ahorrar papel
 function drawPdfTable(doc, pts, y, { ML, CW, BOTTOM }) {
   const rowH = 5, gap = 8, colW = (CW - gap) / 2;
-  const cols = [0, 22, 40, 62]; // Fecha, Real, Desfase, Estado
+  const conHora = pts.some(p => p.time);
+  const cols = conHora ? [0, 29, 45, 64] : [0, 22, 40, 62]; // Fecha (y hora), Real, Desfase, Estado
   const rows = [...pts];
   const header = (x, yy) => {
     doc.setFont("helvetica", "bold"); doc.setFontSize(7.5); doc.setTextColor(...PDF_COLORS.muted);
-    ["Fecha", "Real", "Desfase", "Estado"].forEach((h, i) => doc.text(h, x + cols[i], yy));
+    [conHora ? "Toma" : "Fecha", "Real", "Desfase", "Estado"].forEach((h, i) => doc.text(h, x + cols[i], yy));
     doc.setDrawColor(...PDF_COLORS.line); doc.setLineWidth(0.2);
     doc.line(x, yy + 1.5, x + colW, yy + 1.5);
   };
@@ -316,7 +378,7 @@ function drawPdfTable(doc, pts, y, { ML, CW, BOTTOM }) {
     const st = pdfStatus(p);
     doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(...PDF_COLORS.text);
     const wd = p.date.toLocaleDateString("es", { weekday: "short" }).replace(".", "");
-    doc.text(pdfText(`${wd} ${p.date.getDate()}/${p.date.getMonth() + 1}`), x + cols[0], yy);
+    doc.text(pdfText(`${wd} ${p.date.getDate()}/${p.date.getMonth() + 1}${p.time ? " " + p.time : ""}`), x + cols[0], yy);
     doc.text(p.real === null ? "-" : pdfText(fmtMin(p.real)), x + cols[1], yy);
     doc.text(pdfText(fmtDiff(p.diff)), x + cols[2], yy);
     doc.setFillColor(...PDF_COLORS[st.key]); doc.circle(x + cols[3] + 1, yy - 1, 0.9, "F");

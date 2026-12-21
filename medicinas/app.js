@@ -533,17 +533,43 @@ function freqText(med) {
   return "Todos los días";
 }
 
-// "Día 3 de 7 · termina el 19 nov", "Uso continuo", etc.
+// Cuenta las tomas de un tratamiento entre dos días: total, tomadas y vencidas sin registrar
+function countDoses(med, from, to) {
+  const now = Date.now();
+  let total = 0, taken = 0, missed = 0;
+  for (let d = startOfDay(from); d <= to; d = addDays(d, 1)) {
+    if (!isScheduledOn({ ...med, paused: false }, d)) continue;
+    const ds = ymd(d);
+    for (const t of med.times) {
+      const due = atTime(ds, t);
+      if (!inWindow(med, due)) continue;
+      total++;
+      const st = state.log[doseKey(med.id, ds, t)]?.status;
+      if (st === "taken") taken++;
+      else if (!st && now - due.getTime() > 30 * 60000) missed++;
+    }
+  }
+  return { total, taken, missed };
+}
+
+// Texto de tomas: "Tomas 4 de 9" y, si aplica, cuántas pasaron sin registrar (en rojo)
+function dosesHtml(label, c) {
+  if (!c.total) return "";
+  return ` · ${label} ${c.taken} de ${c.total}${c.missed ? ` · <span class="late-txt">${c.missed} sin registrar</span>` : ""}`;
+}
+
+// "Día 3 de 7 · Tomas 8 de 21 · termina el 19 nov", "Uso continuo · Hoy 1 de 3", etc.
 function durationText(med) {
-  if (!med.endDate) return "Uso continuo";
+  const today = startOfDay(new Date());
+  if (!med.endDate) return `Uso continuo${med.paused ? "" : dosesHtml("Hoy", countDoses(med, today, today))}`;
   const start = parseYmd(med.startDate), end = parseYmd(med.endDate);
   const total = med.durationDays || daysBetween(start, end) + 1;
-  const today = startOfDay(new Date());
   const fmt = d => d.toLocaleDateString("es", { day: "numeric", month: "short" }).replace(".", "");
-  if (med.endAt ? Date.now() >= med.endAt : today > end) return `Terminó el ${fmt(end)}`;
-  if (today < start) return `${total} días · empieza el ${fmt(start)}`;
+  const course = countDoses(med, start, end);
+  if (med.endAt ? Date.now() >= med.endAt : today > end) return `Terminó el ${fmt(end)}${dosesHtml("Tomas", course)}`;
+  if (today < start) return `${total} días · ${course.total} tomas · empieza el ${fmt(start)}`;
   const day = Math.min(total, daysBetween(start, today) + 1);
-  return `Día ${day} de ${total} · termina el ${fmt(end)}`;
+  return `Día ${day} de ${total}${dosesHtml("Tomas", course)} · termina el ${fmt(end)}`;
 }
 
 function renderMeds() {
