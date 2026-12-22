@@ -15,9 +15,9 @@ Ideas y pendientes acordados para próximas versiones.
 ## En curso
 - Cancelar las alarmas de Android cuando otra persona registra la toma (Firebase): listo, falta probarlo
   en el teléfono. Pendiente cambiar la llave de Firebase por una nueva (la actual pasó por el chat).
-- Escanear receta con IA (falta configurar la clave `ANTHROPIC_API_KEY` en Supabase).
 
 ## Hecho recientemente
+- Escanear receta con IA: clave configurada en Supabase y probada.
 - Signos vitales: presión (con pulso), temperatura y glucosa por persona, con niveles orientativos,
   gráfica de 30 días, compartidos con la familia y en el reporte PDF.
 - Versión web para iPhone con avisos aunque la app esté cerrada, y aviso a la familia cuando alguien registra una toma.
