@@ -202,6 +202,20 @@ async function nativeRescheduleNow() {
   } catch (e) {
     console.error("No se pudieron programar las alarmas", e);
   }
+  nativeNextInfo().then(t => { const el = document.getElementById("notif-next"); if (el) el.textContent = t; });
+}
+
+// Para revisar en Ajustes: cuántos avisos hay programados en el teléfono y cuándo es el próximo
+async function nativeNextInfo() {
+  if (!NATIVE || nativePerm !== "granted") return "";
+  try {
+    const list = ((await LN.getPending()).notifications || []).filter(n => n.extra?.kind === "dose");
+    const ats = list.map(n => new Date(n.schedule?.at || 0).getTime()).filter(t => t > Date.now()).sort((a, b) => a - b);
+    if (!ats.length) return "⚠️ No hay avisos programados en este teléfono.";
+    const d = new Date(ats[0]);
+    const dia = ymd(d) === ymd(new Date()) ? "hoy" : d.toLocaleDateString("es", { weekday: "long", day: "numeric" });
+    return `🔔 Próximo aviso: ${dia} a las ${hhmm(d)} · ${ats.length} programados`;
+  } catch { return ""; }
 }
 
 async function nativeNotifyNow(title, body, tag, delayMs = 0) {

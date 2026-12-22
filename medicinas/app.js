@@ -1239,6 +1239,7 @@ function renderNativeNotifUI() {
       ? "❌ Bloqueadas. Actívalas en Ajustes del teléfono → Apps → MediHora → Notificaciones."
       : "Aún no has dado permiso.";
   document.getElementById("btn-enable-notif-2").classList.toggle("hidden", nativePerm === "granted" && nativeExact === "granted");
+  nativeNextInfo().then(t => { document.getElementById("notif-next").textContent = t; });
 }
 
 async function askNotifPermission() {
