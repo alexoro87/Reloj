@@ -7,6 +7,16 @@ const FORM_ICON = {
   "comprimido": "💊", "cápsula": "💊", "gota": "💧", "ml": "🥄", "inyección": "💉",
   "inhalación": "🌬️", "sobre": "🧂", "aplicación": "🧴", "unidad": "⚕️"
 };
+// Mediciones programadas (presión, temperatura, glucosa): se guardan como una "medicina" de tipo medición
+const isVitalSched = m => m?.kind === "vital";
+const realMeds = () => state.meds.filter(m => !isVitalSched(m));
+const VITAL_ICON = { bp: "🩺", temp: "🌡️", glu: "🩸" };
+const VITAL_ART = { bp: "la presión", temp: "la temperatura", glu: "la glucosa" };
+const medIcon = m => isVitalSched(m) ? (VITAL_ICON[m.vitalType] || "🩺") : (FORM_ICON[m.form] || "💊");
+function reminderTitle(med, repeat) {
+  if (isVitalSched(med)) return repeat ? `🩺 ¿Ya mediste ${VITAL_ART[med.vitalType] || "tus signos"}?` : `🩺 Hora de medir ${VITAL_ART[med.vitalType] || "tus signos"}`;
+  return repeat ? "💊 ¿Ya tomaste tu medicina?" : "💊 Es hora de tu medicina";
+}
 const DAY_SHORT = ["D", "L", "M", "X", "J", "V", "S"];
 const DAY_NAME = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 const LATE_WINDOW_MIN = 120; // cuánto tiempo mostrar una toma no registrada si no se repiten avisos
@@ -163,6 +173,7 @@ function adherence(fromDate, toDate, medId) {
 }
 
 function doseText(med) {
+  if (isVitalSched(med)) return med.vitalType === "glu" ? (med.ctx === "despues" ? "Medir después de comer" : med.ctx === "otro" ? "Medir" : "Medir en ayunas") : "Medir";
   const q = med.qty || 1;
   const unitMap = {
     "comprimido": ["comprimido", "comprimidos"], "cápsula": ["cápsula", "cápsulas"],
@@ -230,7 +241,8 @@ async function registerSW() {
 
 function handleExternalAction(act, key) {
   if (!key || !findDose(key)) return;
-  if (act === "take") { setDose(key, "taken"); toast("✓ Toma registrada"); }
+  if (act === "take" && isVitalSched(findDose(key).med)) openVitalSheet(null, { schedKey: key });
+  else if (act === "take") { setDose(key, "taken"); toast("✓ Toma registrada"); }
   else if (act === "snooze") snooze(key);
   else openActionSheet(key);
 }
@@ -289,7 +301,7 @@ function checkReminders() {
     const extra = [d.med.food, d.med.notes].filter(Boolean).join(" · ");
     const repeat = d.fireAt > (state.snooze[d.key] || d.due.getTime());
     notify(
-      repeat ? "💊 ¿Ya tomaste tu medicina?" : "💊 Es hora de tu medicina",
+      reminderTitle(d.med, repeat),
       `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med)}${extra ? " · " + extra : ""}`,
       d.key,
       [{ action: "take", title: "✓ Tomada" }, { action: "snooze", title: `⏱ ${state.settings.snoozeMin} min` }]
@@ -364,7 +376,7 @@ function showAlarm(list) {
   if (!list.length) { hideAlarm(); return; }
   document.getElementById("alarm-list").innerHTML = list.map(d => `
     <div class="alarm-item">
-      <div class="dose-name">${FORM_ICON[d.med.form] || "💊"} ${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
+      <div class="dose-name">${medIcon(d.med)} ${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
       <div class="muted small">${d.time} · ${doseText(d.med)}${d.med.food ? " · " + esc(d.med.food) : ""}</div>
       <div class="btn-row">
         <button class="btn" data-alarm="take" data-key="${esc(d.key)}">✓ Marcar tomada</button>
@@ -487,7 +499,8 @@ function renderToday() {
     if (open.length && mins > 30) tag = `<span class="tag late">Atrasada</span>`;
     else if (open.length && mins >= -15 && mins <= 30) tag = `<span class="tag now">Ahora</span>`;
     // "Marcar todas" cuando hay varias pendientes a la misma hora y ya es (casi) la hora
-    const all = open.length > 1 && mins >= -60 ? `<button class="link small-link" data-markall="${esc(open.map(i => i.key).join(","))}">✓ Marcar todas</button>` : "";
+    const openMeds = open.filter(i => !isVitalSched(i.med)); // las mediciones necesitan sus valores
+    const all = openMeds.length > 1 && mins >= -60 ? `<button class="link small-link" data-markall="${esc(openMeds.map(i => i.key).join(","))}">✓ Marcar todas</button>` : "";
     return `<div class="time-group">
       <div class="time-label">🕒 ${time} ${tag}<span class="spacer"></span>${all}</div>
       ${items.map(d => doseCard(d, now)).join("")}
@@ -496,8 +509,13 @@ function renderToday() {
 }
 
 // "tomada 08:05 por Papá" (el nombre solo en perfiles compartidos)
-function entryText(e) {
+function entryText(e, key) {
   if (!e) return "";
+  const vit = key && (state.vitals || []).find(v => v.schedKey === key);
+  if (vit && e.status === "taken") {
+    const by = e.by && e.byUser && e.byUser !== syncUserId() ? ` por ${e.by}` : "";
+    return `${vitalValue(vit)} · ${hhmm(new Date(vit.at))}${by}`;
+  }
   if (e.status === "skipped") return `omitida${e.by && e.byUser && e.byUser !== syncUserId() ? " por " + e.by : ""}`;
   const by = e.by && (e.byUser ? e.byUser !== syncUserId() : false) ? ` por ${e.by}` : "";
   return `tomada ${hhmm(new Date(e.at))}${by}`;
@@ -507,12 +525,12 @@ function doseCard(d, now) {
   const st = d.entry?.status || "";
   const late = !st && now - d.due > 30 * 60000;
   const snz = state.snooze[d.key] && state.snooze[d.key] > now.getTime() ? ` · pospuesta a ${hhmm(new Date(state.snooze[d.key]))}` : "";
-  const when = st ? " · " + esc(entryText(d.entry)) : snz;
+  const when = st ? " · " + esc(entryText(d.entry, d.key)) : snz;
   const sub = [d.med.strength, doseText(d.med), d.med.food].filter(Boolean).map(esc).join(" · ") + when;
   const who = multiProfile() && state.currentProfile === "all"
     ? `<span class="who" style="--pc:${profileOf(d.med).color}">${esc(profileOf(d.med).name)}</span>` : "";
   return `<div class="dose ${st}" style="--c:${d.med.color}" data-key="${esc(d.key)}">
-    <div class="pill-ico">${FORM_ICON[d.med.form] || "💊"}</div>
+    <div class="pill-ico">${medIcon(d.med)}</div>
     <div class="dose-main">
       <div class="dose-name">${esc(d.med.name)} ${who}</div>
       <div class="dose-sub">${sub}</div>
@@ -574,7 +592,7 @@ function durationText(med) {
 
 function renderMeds() {
   const el = document.getElementById("meds-list");
-  const list = state.meds.filter(medInView);
+  const list = state.meds.filter(m => medInView(m) && !isVitalSched(m));
   if (!list.length) {
     el.innerHTML = `<div class="empty"><div class="big">🗂️</div><p>Aquí verás los medicamentos.</p></div>`;
     return;
@@ -592,7 +610,7 @@ function renderMeds() {
       <button type="button" class="mini-chip" data-refill="${m.id}">+ Reponer</button></div>` : "";
     const who = multiProfile() && state.currentProfile === "all" ? `<span class="who" style="--pc:${profileOf(m).color}">${esc(profileOf(m).name)}</span>` : "";
     return `<div class="card med-item" data-med="${m.id}" style="--c:${m.color}">
-      <div class="pill-ico">${FORM_ICON[m.form] || "💊"}</div>
+      <div class="pill-ico">${medIcon(m)}</div>
       <div class="dose-main">
         <div class="dose-name">${esc(m.name)} <span class="muted small">${esc(m.strength || "")}</span> ${who}</div>
         <div class="dose-sub">${doseText(m)} · ${freqText(m)}</div>
@@ -694,10 +712,11 @@ function renderNotifUI() {
 function showView(v) {
   currentView = v;
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("active", s.id === "view-" + v));
-  const tab = v === "reports" || v === "vitals" ? "progress" : v;
+  const tab = v === "reports" ? "progress" : v;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === tab));
   document.querySelectorAll(".prog-seg button").forEach(b => b.classList.toggle("active", b.dataset.go === v));
   document.getElementById("btn-add-med").classList.toggle("hidden", v !== "today" && v !== "meds");
+  document.getElementById("btn-add-med").dataset.kind = v === "vitals" ? "vital" : "med";
   if (v === "progress") renderProgress();
   if (v === "reports") renderReports();
   if (v === "vitals") renderVitals();
@@ -722,6 +741,9 @@ function renderForChips() {
     `<button type="button" class="pchip ${p.id === formProfile ? "active" : ""}" data-for="${esc(p.id)}">${avatar(p, 22)} ${esc(p.name)}</button>`).join("");
 }
 const STEPS = 4;
+let formKind = "med";       // "med" o "vital" (medición programada)
+let formVType = "bp", formVCtx = "ayunas";
+const stepsCount = () => formKind === "vital" ? 3 : STEPS;
 
 // Hora redondeada a los próximos 15 minutos (valor por defecto de la primera toma)
 function nextQuarter() {
@@ -730,12 +752,31 @@ function nextQuarter() {
   return d;
 }
 
-function openMedForm(id = null) {
+function openVitalSchedForm(id = null, type = null) {
+  openMedForm(id, "vital", type);
+}
+
+function renderVitalPick() {
+  document.getElementById("vs-types").innerHTML = Object.entries(VITAL_TYPES).map(([k, x]) =>
+    `<button type="button" class="${k === formVType ? "active" : ""}" data-vstype="${k}">${x.icon} ${x.label}</button>`).join("");
+  document.getElementById("vs-ctx-field").classList.toggle("hidden", formVType !== "glu");
+  document.getElementById("vs-ctx").innerHTML = Object.entries(GLU_CTX).map(([k, t]) =>
+    `<button type="button" class="${k === formVCtx ? "active" : ""}" data-vsctx="${k}">${t}</button>`).join("");
+}
+
+function openMedForm(id = null, kind = null, vtype = null) {
   editingId = id;
   const med = id ? state.meds.find(m => m.id === id) : null;
+  formKind = med ? (isVitalSched(med) ? "vital" : "med") : (kind || "med");
+  formVType = med?.vitalType || vtype || (typeof vitalType !== "undefined" ? vitalType : "bp");
+  formVCtx = med?.ctx || "ayunas";
+  const vital = formKind === "vital";
+  document.getElementById("med-form").classList.toggle("vital-mode", vital);
+  if (vital) renderVitalPick();
   const f = document.getElementById("med-form");
   f.reset();
-  document.getElementById("sheet-title").textContent = med ? "Editar medicamento" : "Nuevo medicamento";
+  document.getElementById("sheet-title").textContent = vital ? (med ? "Editar medición" : "Programar medición") : (med ? "Editar medicamento" : "Nuevo medicamento");
+  document.querySelector('#steps [data-step="0"] span').textContent = vital ? "Medición" : "Medicina";
   document.getElementById("btn-delete-med").classList.toggle("hidden", !med);
   document.getElementById("btn-save-top").classList.toggle("invisible", !med);
   document.getElementById("scan-banner").classList.add("hidden");
@@ -801,11 +842,16 @@ function openMedForm(id = null) {
   }
   pauseBtn.classList.toggle("hidden", !med);
   pauseBtn.textContent = med?.paused ? "▶ Reanudar recordatorios" : "⏸ Pausar recordatorios";
+  // en mediciones, eliminar y pausar están en el paso 3 (no hay paso de extras)
+  const durStep = document.querySelector('#med-form [data-panel="2"]');
+  const extrasStep = document.querySelector('#med-form [data-panel="3"]');
+  for (const b of [pauseBtn, del]) (vital ? durStep : extrasStep).appendChild(b);
 
   rxOpenForm(med);
   goStep(0);
+  if (vital) document.getElementById("for-field").classList.toggle("hidden", !multiProfile());
   document.getElementById("sheet").classList.remove("hidden");
-  setTimeout(() => !med && f.name.focus(), 150);
+  setTimeout(() => !med && !vital && f.name.focus(), 150);
 }
 
 function closeSheet(saved = false) {
@@ -817,14 +863,15 @@ function closeSheet(saved = false) {
 /* ----- Pasos ----- */
 
 function goStep(n) {
-  formStep = Math.max(0, Math.min(STEPS - 1, n));
+  formStep = Math.max(0, Math.min(stepsCount() - 1, n));
   document.querySelectorAll("#med-form .step").forEach(s => s.classList.toggle("active", Number(s.dataset.panel) === formStep));
   document.querySelectorAll("#steps button").forEach(b => {
     const i = Number(b.dataset.step);
     b.classList.toggle("active", i === formStep);
     b.classList.toggle("done", i < formStep);
   });
-  const last = formStep === STEPS - 1;
+  const last = formStep === stepsCount() - 1;
+  document.querySelector('#steps [data-step="3"]').classList.toggle("hidden", formKind === "vital");
   document.getElementById("btn-step-back").classList.toggle("invisible", formStep === 0);
   document.getElementById("btn-step-next").classList.toggle("hidden", last);
   document.getElementById("btn-step-save").classList.toggle("hidden", !last);
@@ -836,7 +883,7 @@ function goStep(n) {
 // Revisa el paso actual antes de avanzar; devuelve un mensaje si falta algo
 function stepError(step) {
   const f = document.getElementById("med-form");
-  if (step === 0 && !f.name.value.trim()) return "Escribe el nombre del medicamento";
+  if (step === 0 && formKind !== "vital" && !f.name.value.trim()) return "Escribe el nombre del medicamento";
   if (step === 1) {
     if (formPlan === "custom") {
       if (!formTimes().length) return "Agrega al menos un horario";
@@ -951,7 +998,8 @@ function renderSummary() {
   const p = computePlan();
   const qty = Math.max(0.25, Number(f.qty.value) || 1);
   const fakeMed = { qty, form: f.form.value };
-  const name = esc(f.name.value.trim() || "tu medicamento");
+  const vital = formKind === "vital";
+  const name = esc(vital ? VITAL_TYPES[formVType].label : (f.name.value.trim() || "tu medicamento"));
   const freqLine = formPlan === "custom" ? freqText({ freq: p.freq }) + ` · ${p.times.join(" · ")}`
     : formPlan === "h24" ? `1 vez al día a las ${p.times[0]}`
     : formPlan.startsWith("h") ? `Cada ${p.everyH} horas (${p.times.join(" · ")})`
@@ -960,10 +1008,10 @@ function renderSummary() {
     const perDay = formPlan.startsWith("d") ? null : (p.freq.type === "daily" ? p.times.length : null);
     el.innerHTML = `
       <div class="ps-title">🔁 Tratamiento continuo</div>
-      <div class="ps-row"><span>Medicamento</span><b>${name}</b></div>
+      <div class="ps-row"><span>${vital ? "Medición" : "Medicamento"}</span><b>${name}</b></div>
       <div class="ps-row"><span>Frecuencia</span><b>${esc(freqLine)}</b></div>
       <div class="ps-row"><span>Empieza</span><b>${fmtWhen(p.startAt ? new Date(p.startAt) : atTime(p.startDate, p.times[0]))}</b></div>
-      ${perDay ? `<div class="ps-row"><span>Tomas por día</span><b>${perDay}</b></div>` : ""}
+      ${perDay ? `<div class="ps-row"><span>${vital ? "Mediciones" : "Tomas"} por día</span><b>${perDay}</b></div>` : ""}
       <p class="hint">Se programará sin fecha de fin. Puedes pausarlo o terminarlo cuando quieras.</p>`;
     return;
   }
@@ -971,12 +1019,12 @@ function renderSummary() {
   if (!doses.length) { el.innerHTML = `<p class="hint">Con estos datos no queda ninguna toma. Revisa la frecuencia o los días.</p>`; return; }
   const total = doses.length;
   el.innerHTML = `
-    <div class="ps-title">✅ Se programarán <b>${total}</b> ${total === 1 ? "toma" : "tomas"}</div>
-    <div class="ps-row"><span>Medicamento</span><b>${name}</b></div>
+    <div class="ps-title">✅ Se programarán <b>${total}</b> ${vital ? (total === 1 ? "medición" : "mediciones") : (total === 1 ? "toma" : "tomas")}</div>
+    <div class="ps-row"><span>${vital ? "Medición" : "Medicamento"}</span><b>${name}</b></div>
     <div class="ps-row"><span>Frecuencia</span><b>${esc(freqLine)}</b></div>
-    <div class="ps-row"><span>Primera toma</span><b>${fmtWhen(doses[0])}</b></div>
-    <div class="ps-row"><span>Última toma</span><b>${fmtWhen(doses[total - 1])}</b></div>
-    <div class="ps-row"><span>Necesitarás</span><b>${doseText({ ...fakeMed, qty: Math.round(qty * total * 100) / 100 })}</b></div>`;
+    <div class="ps-row"><span>${vital ? "Primera" : "Primera toma"}</span><b>${fmtWhen(doses[0])}</b></div>
+    <div class="ps-row"><span>${vital ? "Última" : "Última toma"}</span><b>${fmtWhen(doses[total - 1])}</b></div>
+    ${vital ? "" : `<div class="ps-row"><span>Necesitarás</span><b>${doseText({ ...fakeMed, qty: Math.round(qty * total * 100) / 100 })}</b></div>`}`;
 }
 
 function renderStockHint() {
@@ -1019,7 +1067,7 @@ function toggleStockFields() {
 function saveMedFromForm(ev) {
   ev.preventDefault();
   const f = document.getElementById("med-form");
-  for (let s = 0; s < STEPS; s++) {
+  for (let s = 0; s < stepsCount(); s++) {
     const err = stepError(s);
     if (err) { goStep(s); toast(err); return; }
   }
@@ -1027,6 +1075,7 @@ function saveMedFromForm(ev) {
   if (p.durationDays && !planDoses(p, 1).length) { goStep(2); toast("Con estos datos no queda ninguna toma"); return; }
 
   const existing = editingId ? state.meds.find(m => m.id === editingId) : null;
+  const vital = formKind === "vital";
   const med = {
     id: existing?.id || uid(),
     profileId: formProfile || state.profiles[0].id,
@@ -1053,6 +1102,12 @@ function saveMedFromForm(ev) {
     rx: rxCollect(),
     createdAt: existing?.createdAt || Date.now()
   };
+  if (vital) Object.assign(med, {
+    kind: "vital", vitalType: formVType, ctx: formVType === "glu" ? formVCtx : null,
+    name: VITAL_TYPES[formVType].label, strength: "", form: "vital", qty: 1,
+    color: { bp: "#ef4444", temp: "#f59e0b", glu: "#8b5cf6" }[formVType],
+    food: "", stockOn: false, rx: { photoIds: [] }
+  });
 
   // Si cambió de persona y el perfil anterior era compartido, se borra de allá
   if (existing && existing.profileId !== med.profileId) syncMedDeleted(existing);
@@ -1070,7 +1125,8 @@ function saveMedFromForm(ev) {
   if (existing) toast("Cambios guardados");
   else {
     const n = p.durationDays ? planDoses(p).length : null;
-    toast(n ? `Listo: ${n} tomas programadas` : "Medicamento agregado");
+    if (vital) toast(n ? `Listo: ${n} mediciones programadas` : "Medición programada");
+    else toast(n ? `Listo: ${n} tomas programadas` : "Medicamento agregado");
   }
   if (!existing && "Notification" in window && Notification.permission === "default") {
     setTimeout(askNotifPermission, 600);
@@ -1090,7 +1146,7 @@ async function deleteMed() {
   save();
   closeSheet(true);
   renderAll();
-  toast("Medicamento eliminado");
+  toast(isVitalSched(med) ? "Medición eliminada" : "Medicamento eliminado");
 }
 
 /* ================= Hoja de acciones ================= */
@@ -1104,7 +1160,7 @@ function openActionSheet(key) {
   const future = d.due - Date.now() > 12 * 3600e3;
   document.getElementById("action-info").innerHTML = `
     <div class="dose" style="--c:${d.med.color};box-shadow:none;cursor:default">
-      <div class="pill-ico">${FORM_ICON[d.med.form] || "💊"}</div>
+      <div class="pill-ico">${medIcon(d.med)}</div>
       <div class="dose-main">
         <div class="dose-name">${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
         <div class="dose-sub">${d.time} · ${doseText(d.med)}</div>
@@ -1114,6 +1170,9 @@ function openActionSheet(key) {
     </div>`;
   const st = d.entry?.status;
   const sheet = document.getElementById("action-sheet");
+  const vit = isVitalSched(d.med);
+  sheet.querySelector('[data-act="taken"]').textContent = vit ? "✓ Registrar medición" : "✓ Tomada";
+  sheet.querySelector('[data-act="taken-other"]').textContent = vit ? "✓ Registrar con otra hora…" : "✓ Tomada a otra hora…";
   sheet.querySelector('[data-act="taken"]').classList.toggle("hidden", st === "taken" || future);
   sheet.querySelector('[data-act="taken-other"]').classList.toggle("hidden", st === "taken" || future);
   sheet.querySelector('[data-act="snooze"]').classList.toggle("hidden", !!st || d.due > new Date());
@@ -1139,6 +1198,8 @@ async function guardDouble(key) {
 
 // Marca como tomada con opción de deshacer
 async function markTaken(key, at) {
+  const dose = findDose(key);
+  if (isVitalSched(dose?.med)) { openVitalSheet(null, { schedKey: key, at }); return; } // se escriben los valores
   if (!(await guardDouble(key))) return;
   setDose(key, "taken", at);
   toast("✓ Toma registrada", { action: "Deshacer", onAction: () => { setDose(key, null); toast("Registro deshecho"); } });
@@ -1330,7 +1391,7 @@ function bind() {
       const key = quick.dataset.quick;
       const d = findDose(key);
       if (d.entry) { openActionSheet(key); return; }
-      if (d.due - Date.now() > 12 * 3600e3) { toast("Todavía no toca esta toma"); return; }
+      if (d.due - Date.now() > 12 * 3600e3) { toast(isVitalSched(d.med) ? "Todavía no toca esta medición" : "Todavía no toca esta toma"); return; }
       markTaken(key);
       return;
     }

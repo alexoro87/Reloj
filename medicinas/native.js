@@ -179,7 +179,7 @@ async function nativeRescheduleNow() {
       const extra = [d.med.food, d.med.notes].filter(Boolean).join(" · ");
       return {
         id,
-        title: d.rep ? "💊 ¿Ya tomaste tu medicina?" : "💊 Es hora de tu medicina",
+        title: reminderTitle(d.med, !!d.rep),
         body: `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med)}${extra ? " · " + extra : ""}`,
         schedule: { at: new Date(d.at), allowWhileIdle: true },
         channelId: NATIVE_CHANNEL,

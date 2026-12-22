@@ -12,6 +12,7 @@ const GLU_CTX = { ayunas: "En ayunas", despues: "Después de comer", otro: "Otro
 let vitalType = "bp";      // tipo que se ve en la pantalla
 let vitalEditing = null;   // id del registro que se edita
 let vitalForm = { type: "bp", profileId: null, ctx: "ayunas" };
+let vitalSchedKey = null;  // toma programada que se está registrando
 
 const vitalsInView = () => (state.vitals || []).filter(v => state.currentProfile === "all" || v.profileId === state.currentProfile);
 
@@ -44,10 +45,31 @@ function vitalValue(v) {
 
 /* ---------- Pantalla ---------- */
 
+function renderVitalSched() {
+  const box = document.getElementById("vital-sched");
+  if (!box) return;
+  const scheds = state.meds.filter(m => isVitalSched(m) && medInView(m));
+  const now = Date.now();
+  const ended = m => m.endAt ? now >= m.endAt : (m.endDate && startOfDay(new Date()) > parseYmd(m.endDate));
+  const active = scheds.filter(m => !ended(m)).sort((a, b) => a.times[0].localeCompare(b.times[0]));
+  const who = m => multiProfile() && state.currentProfile === "all" ? `<span class="who" style="--pc:${profileOf(m).color}">${esc(profileOf(m).name)}</span>` : "";
+  box.innerHTML = `<div class="card">
+    <div class="vsched-head"><h3>⏰ Mediciones programadas</h3><button type="button" class="mini-chip" id="btn-sched-vital">+ Programar</button></div>
+    ${active.length ? active.map(m => `<button type="button" class="vsched" data-vsched="${esc(m.id)}">
+      <span class="pill-ico" style="--c:${m.color}">${medIcon(m)}</span>
+      <span class="dose-main"><span class="dose-name">${esc(m.name)}${m.vitalType === "glu" && m.ctx ? ` <span class="muted small">${esc(GLU_CTX[m.ctx].toLowerCase())}</span>` : ""} ${who(m)}${m.paused ? ' <span class="muted small">· en pausa</span>' : ""}</span>
+      <span class="dose-sub">${freqText(m)} · 🕒 ${m.times.join(" · ")}</span>
+      <span class="dose-sub">${durationText(m).replace(/Tomas/g, "Mediciones")}</span></span>
+      <span class="muted">›</span></button>`).join("")
+      : `<p class="muted small">Programa cuándo medir y te avisaremos, como con las medicinas. Aparecerán en «Hoy».</p>`}
+  </div>`;
+}
+
 function renderVitals() {
   const root = document.getElementById("vitals-body");
   if (!root) return;
   state.vitals ||= [];
+  renderVitalSched();
   const all = vitalsInView().sort((a, b) => b.at - a.at);
   const list = all.filter(v => v.type === vitalType);
   const t = VITAL_TYPES[vitalType];
@@ -122,20 +144,26 @@ function drawVitalChart(list) {
 
 /* ---------- Formulario ---------- */
 
-function openVitalSheet(id = null) {
+function openVitalSheet(id = null, opts = {}) {
   vitalEditing = id;
   const v = id ? state.vitals.find(x => x.id === id) : null;
+  const sched = opts.schedKey ? findDose(opts.schedKey) : null;
+  vitalSchedKey = v?.schedKey || opts.schedKey || null;
   const defProfile = state.currentProfile !== "all" ? state.currentProfile : state.profiles[0].id;
-  vitalForm = { type: v?.type || vitalType, profileId: v?.profileId || defProfile, ctx: v?.ctx || "ayunas" };
+  vitalForm = {
+    type: v?.type || sched?.med.vitalType || vitalType,
+    profileId: v?.profileId || sched?.med.profileId || defProfile,
+    ctx: v?.ctx || sched?.med.ctx || "ayunas"
+  };
   const f = document.getElementById("vital-form");
   f.reset();
-  const d = new Date(v?.at || Date.now());
+  const d = new Date(v?.at || opts.at || Date.now());
   f.at.value = `${ymd(d)}T${hhmm(d)}`;
   if (v) {
     f.sys.value = v.sys ?? ""; f.dia.value = v.dia ?? ""; f.pulse.value = v.pulse ?? "";
     f.temp.value = v.temp ?? ""; f.glu.value = v.glu ?? ""; f.note.value = v.note || "";
   }
-  document.getElementById("vital-sheet-title").textContent = v ? "Editar medición" : "Registrar medición";
+  document.getElementById("vital-sheet-title").textContent = v ? "Editar medición" : sched ? `Medición de las ${sched.time}` : "Registrar medición";
   document.getElementById("btn-vital-delete").classList.toggle("hidden", !v);
   renderVitalForm();
   document.getElementById("vital-sheet").classList.remove("hidden");
@@ -157,6 +185,7 @@ function renderVitalForm() {
 function closeVitalSheet() {
   document.getElementById("vital-sheet").classList.add("hidden");
   vitalEditing = null;
+  vitalSchedKey = null;
 }
 
 function readVitalForm() {
@@ -188,13 +217,16 @@ function saveVital() {
   try { data = readVitalForm(); } catch (e) { toast(e.message); return; }
   state.vitals ||= [];
   const prev = vitalEditing ? state.vitals.find(v => v.id === vitalEditing) : null;
-  const v = { id: prev?.id || "v-" + uid(), ...data, by: myName(), byUser: syncUserId() };
+  const schedKey = vitalSchedKey;
+  const v = { id: prev?.id || "v-" + uid(), ...data, by: myName(), byUser: syncUserId(), ...(schedKey ? { schedKey } : {}) };
   if (prev) Object.keys(prev).forEach(k => delete prev[k]), Object.assign(prev, v);
   else state.vitals.push(v);
   vitalType = v.type;
   save();
   syncVital(prev || v);
   closeVitalSheet();
+  // si era una medición programada, queda registrada (cancela sus avisos)
+  if (schedKey && findDose(schedKey) && state.log[schedKey]?.status !== "taken") setDose(schedKey, "taken", v.at);
   renderVitals();
   const [lvl, txt] = vitalLevel(v);
   toast(`✓ ${VITAL_TYPES[v.type].label}: ${vitalValue(v)}${lvl !== "ok" ? ` (${txt})` : ""}`);
@@ -208,6 +240,7 @@ async function deleteVital() {
   save();
   syncVitalDeleted(v);
   closeVitalSheet();
+  if (v.schedKey && state.log[v.schedKey] && !state.vitals.some(x => x.schedKey === v.schedKey)) setDose(v.schedKey, null);
   renderVitals();
 }
 
@@ -217,6 +250,20 @@ function vitalsInit() {
     if (b) { vitalType = b.dataset.vtype; renderVitals(); }
   };
   document.getElementById("btn-add-vital").onclick = () => openVitalSheet();
+  document.getElementById("vital-sched").onclick = e => {
+    if (e.target.closest("#btn-sched-vital")) return openVitalSchedForm(null, vitalType);
+    const b = e.target.closest("[data-vsched]");
+    if (b) openMedForm(b.dataset.vsched);
+  };
+  // elegir qué medir en el formulario de programación
+  document.getElementById("vs-types").onclick = e => {
+    const b = e.target.closest("[data-vstype]");
+    if (b) { formVType = b.dataset.vstype; renderVitalPick(); renderSummary(); }
+  };
+  document.getElementById("vs-ctx").onclick = e => {
+    const b = e.target.closest("[data-vsctx]");
+    if (b) { formVCtx = b.dataset.vsctx; renderVitalPick(); }
+  };
   document.getElementById("vitals-body").onclick = e => {
     const b = e.target.closest("[data-vid]");
     if (b) openVitalSheet(b.dataset.vid);
