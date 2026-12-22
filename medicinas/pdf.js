@@ -77,7 +77,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
   const today = startOfDay(new Date());
   const from = addDays(today, -(days - 1));
   const longDate = d => d.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" });
-  const meds = state.meds.filter(m => !medIds || medIds.includes(m.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const meds = state.meds.filter(m => !isVitalSched(m) && (!medIds || medIds.includes(m.id))).sort((a, b) => a.name.localeCompare(b.name));
 
   // Datos por medicamento y horario
   const sections = [];
@@ -166,13 +166,20 @@ async function buildReportPdf({ days, medIds, table, photos }) {
   /* Signos vitales del periodo (de las mismas personas del reporte) */
   const pids = new Set(meds.length ? meds.map(m => profileOf(m).id) : vitalsInView().map(v => v.profileId));
   const vit = (state.vitals || []).filter(v => pids.has(v.profileId) && v.at >= from.getTime()).sort((a, b) => a.at - b.at);
-  if (vit.length) {
+  const scheds = state.meds.filter(m => isVitalSched(m) && pids.has(m.profileId));
+  const schedCount = scheds.reduce((a, m) => { const c = countDoses(m, from, today); a.total += c.total; a.taken += c.taken; return a; }, { total: 0, taken: 0 });
+  if (vit.length || schedCount.total) {
     ensure(30);
     color(PDF_COLORS.line, "draw"); doc.setLineWidth(0.3); doc.line(ML, y, ML + CW, y);
     y += 7;
     font(13, "bold");
     text("Signos vitales", ML, y);
     y += 6;
+    if (schedCount.total) {
+      font(9.5, "normal");
+      text(`Mediciones programadas hechas: ${schedCount.taken} de ${schedCount.total}`, ML, y);
+      y += 6;
+    }
     const multi = new Set(vit.map(v => v.profileId)).size > 1;
     const cols = multi ? [0, 30, 60, 90, 135, 160] : [0, 30, 75, 120, 145];
     const head = multi ? ["Fecha", "Persona", "Medición", "Valor", "Nivel", "Nota"] : ["Fecha", "Medición", "Valor", "Nivel", "Nota"];
@@ -407,7 +414,7 @@ function drawPdfTable(doc, pts, y, { ML, CW, BOTTOM }) {
 /* ---------- Interfaz ---------- */
 
 function openPdfSheet() {
-  const visible = state.meds.filter(medInView);
+  const visible = state.meds.filter(m => medInView(m) && !isVitalSched(m));
   if (!visible.length) { toast("Agrega un medicamento primero"); return; }
   pdfOpts.medIds = visible.map(m => m.id);
   document.querySelectorAll("#pdf-range button").forEach(b => b.classList.toggle("active", Number(b.dataset.days) === pdfOpts.days));

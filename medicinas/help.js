@@ -100,7 +100,8 @@ const GUIDES = [
 ];
 
 const FAQ = [
-  ["¿Cómo registro presión, temperatura o glucosa?", "Ve a Progreso → Signos vitales y toca «+ Registrar». Elige el tipo, escribe el valor y guarda. Verás la gráfica de los últimos 30 días y se incluye en el reporte PDF. Si el perfil está compartido, tu familia también lo ve."],
+  ["¿Cómo registro presión, temperatura o glucosa?", "Abajo, toca la pestaña «Signos» y luego «+ Registrar». Elige el tipo, escribe el valor y guarda. Verás la gráfica de los últimos 30 días y se incluye en el reporte PDF. Si el perfil está compartido, tu familia también lo ve."],
+  ["¿Puedo programar cuándo medir?", "Sí. En la pestaña «Signos», toca «+ Programar» en Mediciones programadas: elige qué medir, cada cuánto y por cuántos días. Te avisará como con las medicinas y aparecerá en «Hoy»; al tocar el círculo escribes los valores."],
   ["¿Se borra algo al actualizar la app?", "No. La versión nueva se instala encima de la anterior. Aun así, antes de actualizar haz Ajustes → Exportar."],
   ["¿Funciona sin internet?", "Sí. Los recordatorios y el registro funcionan sin internet. Compartir con la familia y escanear recetas necesitan conexión; los cambios se envían al volver la señal."],
   ["¿Quién ve mis datos?", "Lo que no compartes se queda solo en tu teléfono. Un perfil compartido solo lo ven las personas que invitaste."],

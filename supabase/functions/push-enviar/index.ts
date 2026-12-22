@@ -12,7 +12,10 @@ type Med = {
   id: string; name: string; strength?: string; form?: string; qty?: number; paused?: boolean;
   freq?: { type?: string; days?: number[]; every?: number }; times: string[];
   startDate: string; endDate?: string | null; startAt?: number | null; endAt?: number | null;
+  kind?: string; vitalType?: string; ctx?: string | null;
 };
+const ARTICULO: Record<string, string> = { bp: "la presión", temp: "la temperatura", glu: "la glucosa" };
+const esMedicion = (m: Med) => m.kind === "vital";
 
 const UNIDADES: Record<string, [string, string]> = {
   "comprimido": ["comprimido", "comprimidos"], "cápsula": ["cápsula", "cápsulas"], "gota": ["gota", "gotas"],
@@ -20,6 +23,7 @@ const UNIDADES: Record<string, [string, string]> = {
   "sobre": ["sobre", "sobres"], "aplicación": ["aplicación", "aplicaciones"], "unidad": ["unidad", "unidades"],
 };
 const doseText = (m: Med) => {
+  if (esMedicion(m)) return m.vitalType === "glu" ? (m.ctx === "despues" ? "medir después de comer" : m.ctx === "otro" ? "medir" : "medir en ayunas") : "medir";
   const q = m.qty || 1;
   const [uno, varios] = UNIDADES[m.form || ""] || ["unidad", "unidades"];
   return `${q} ${q === 1 ? uno : varios}`;
@@ -149,7 +153,9 @@ Deno.serve(async (req) => {
       for (const sub of activas) {
         if (sub.user_id === r.by_user || !(sub.profile_ids as string[]).includes(r.profile_id) || hecho.has(`${sub.id}#${clave}`)) continue;
         const quien = r.by_name || "Alguien";
-        const titulo = r.status === "taken" ? `✓ ${quien} registró una toma` : `⏭ ${quien} omitió una toma`;
+        const titulo = esMedicion(med)
+          ? (r.status === "taken" ? `✓ ${quien} registró ${ARTICULO[med.vitalType || ""] || "una medición"}` : `⏭ ${quien} omitió una medición`)
+          : (r.status === "taken" ? `✓ ${quien} registró una toma` : `⏭ ${quien} omitió una toma`);
         const cuerpo = `${nombre.get(r.profile_id) ? nombre.get(r.profile_id) + " · " : ""}${med.name}${med.strength ? " " + med.strength : ""} (${hora})`;
         // misma etiqueta que el recordatorio: lo reemplaza en la pantalla
         await enviar(sub, { title: titulo, body: cuerpo, key: r.dose_key, tag: r.dose_key }, clave, 1);
@@ -175,7 +181,10 @@ Deno.serve(async (req) => {
     if (k < 0) continue;
     const ya = cuenta.get(`${c.sub.id}#${c.key}`) ?? 0;
     if (ya > k) continue;
-    const titulo = ya === 0 ? "💊 Es hora de tu medicina" : "💊 ¿Ya tomaste tu medicina?";
+    const art = ARTICULO[c.med.vitalType || ""] || "tus signos";
+    const titulo = esMedicion(c.med)
+      ? (ya === 0 ? `🩺 Hora de medir ${art}` : `🩺 ¿Ya mediste ${art}?`)
+      : (ya === 0 ? "💊 Es hora de tu medicina" : "💊 ¿Ya tomaste tu medicina?");
     const cuerpo = `${nombre.get(c.perfil) ? nombre.get(c.perfil) + " · " : ""}${c.med.name}${c.med.strength ? " " + c.med.strength : ""} · ${doseText(c.med)} (${c.hora})`;
     if (await enviar(c.sub, { title: titulo, body: cuerpo, key: c.key, tag: c.key }, c.key, ya + 1)) cuenta.set(`${c.sub.id}#${c.key}`, ya + 1);
   }

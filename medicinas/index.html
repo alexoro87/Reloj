@@ -82,7 +82,6 @@
       <div class="seg prog-seg">
         <button type="button" data-go="progress">Resumen</button>
         <button type="button" data-go="reports">Horarios y reportes</button>
-        <button type="button" data-go="vitals">Signos vitales</button>
       </div>
       <div class="stats">
         <div class="card stat"><div class="stat-num" id="st-7">–</div><div class="muted small">Cumplimiento 7 días</div></div>
@@ -106,15 +105,11 @@
     <!-- SIGNOS VITALES -->
     <section id="view-vitals" class="view">
       <header class="top">
-        <h1>Progreso</h1>
+        <h1>Signos vitales</h1>
         <button class="icon-btn" id="btn-add-vital">+ Registrar</button>
       </header>
       <div class="profile-bar" aria-label="Persona"></div>
-      <div class="seg prog-seg">
-        <button type="button" data-go="progress">Resumen</button>
-        <button type="button" data-go="reports">Horarios y reportes</button>
-        <button type="button" data-go="vitals">Signos vitales</button>
-      </div>
+      <div id="vital-sched"></div>
       <div class="seg vital-types" id="vital-types"></div>
       <div id="vitals-body"></div>
     </section>
@@ -132,7 +127,6 @@
       <div class="seg prog-seg">
         <button type="button" data-go="progress">Resumen</button>
         <button type="button" data-go="reports">Horarios y reportes</button>
-        <button type="button" data-go="vitals">Signos vitales</button>
       </div>
 
 
@@ -302,6 +296,7 @@
   <nav class="tabs">
     <button data-view="today" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.6" class="fill"/></svg>Hoy</button>
     <button data-view="meds"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-40 12 12)"><rect x="3" y="8.5" width="18" height="7" rx="3.5"/><path d="M12 8.5v7"/></g></svg>Medicinas</button>
+    <button data-view="vitals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>Signos</button>
     <button data-view="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/></svg>Progreso</button>
     <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Ajustes</button>
   </nav>
@@ -325,8 +320,13 @@
 
         <!-- PASO 1: medicamento -->
         <section class="step" data-panel="0">
-          <h2 class="step-q">¿Qué medicamento es?</h2>
-          <button type="button" class="scan-cta" id="scan-cta" data-start-scan>
+          <h2 class="step-q med-only">¿Qué medicamento es?</h2>
+          <h2 class="step-q vital-only">¿Qué quieres medir?</h2>
+          <div class="vital-only">
+            <div class="chips vs-types" id="vs-types"></div>
+            <div class="field" id="vs-ctx-field"><span>¿Cuándo se mide?</span><div class="chips" id="vs-ctx"></div></div>
+          </div>
+          <button type="button" class="scan-cta med-only" id="scan-cta" data-start-scan>
             <span class="scan-cta-ico">📷</span>
             <span><b>¿Tienes la receta?</b><br><span class="muted small">Tómale una foto y lleno los datos por ti</span></span>
           </button>
@@ -335,6 +335,7 @@
             <span>¿Para quién?</span>
             <div class="for-chips" id="for-chips"></div>
           </div>
+          <div class="med-only">
           <label class="field">
             <span>Nombre</span>
             <input name="name" placeholder="Ej. Amoxicilina" autocomplete="off">
@@ -366,6 +367,7 @@
           <div class="field">
             <span>Color</span>
             <div class="colors" id="colors"></div>
+          </div>
           </div>
         </section>
 
