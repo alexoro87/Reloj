@@ -30,34 +30,30 @@ function statusOf(p) {
 /* ---------- Datos ---------- */
 
 function reportPoints(med, time, days) {
+  return reportPointsAll(med, days).filter(p => p.time === time);
+}
+
+// Todas las tomas (todos los horarios, también los anteriores a un cambio), por día y hora
+function reportPointsAll(med, days) {
   const now = new Date();
   const today = startOfDay(now);
   const pts = [];
   for (let i = days - 1; i >= 0; i--) {
     const d = addDays(today, -i);
-    if (!isScheduledOnIgnoringPause(med, d)) continue;
-    const ds = ymd(d);
-    const key = doseKey(med.id, ds, time);
-    const entry = state.log[key];
-    const due = atTime(ds, time);
-    if (!entry && due > now) continue; // todavía no toca
-    if (!entry && !inWindow(med, due)) continue; // fuera del periodo del tratamiento
-    const [h, m] = time.split(":").map(Number);
-    const plan = h * 60 + m;
-    let real = null, diff = null;
-    if (entry?.status === "taken") {
-      diff = (entry.at - due.getTime()) / 60000;
-      real = plan + diff;
+    for (const dose of medDosesOn(med, d, true)) {
+      const entry = dose.entry;
+      if (!entry && dose.due > now) continue; // todavía no toca
+      const [h, m] = dose.time.split(":").map(Number);
+      const plan = h * 60 + m;
+      let real = null, diff = null;
+      if (entry?.status === "taken") {
+        diff = (entry.at - dose.due.getTime()) / 60000;
+        real = plan + diff;
+      }
+      pts.push({ date: d, ds: dose.date, plan, real, diff, status: entry?.status || null, key: dose.key, time: dose.time });
     }
-    pts.push({ date: d, ds, plan, real, diff, status: entry?.status || null, key });
   }
-  return pts;
-}
-
-// Todos los horarios juntos, ordenados por día y hora
-function reportPointsAll(med, days) {
-  return med.times.flatMap(t => reportPoints(med, t, days).map(p => ({ ...p, time: t })))
-    .sort((a, b) => a.date - b.date || a.plan - b.plan);
+  return pts.sort((a, b) => a.date - b.date || a.plan - b.plan);
 }
 
 // Para el historial no importa si el medicamento está pausado hoy
@@ -444,17 +440,15 @@ function exportReportCSV() {
   const meds = state.meds.filter(m => medInView(m) && !isVitalSched(m)).sort((a, b) => a.name.localeCompare(b.name));
   if (multiProfile()) rows[0].unshift("Persona");
   for (const med of meds) {
-    for (const t of med.times) {
-      for (const p of reportPoints(med, t, rep.days)) {
-        rows.push([
-          ...(multiProfile() ? [profileOf(med).name] : []),
-          med.name + (med.strength ? " " + med.strength : ""),
-          p.ds, t,
-          p.real === null ? "" : fmtMin(p.real),
-          p.diff === null ? "" : String(Math.round(p.diff)),
-          statusOf(p).txt.replace(/^\S+\s/, "")
-        ]);
-      }
+    for (const p of reportPointsAll(med, rep.days)) {
+      rows.push([
+        ...(multiProfile() ? [profileOf(med).name] : []),
+        med.name + (med.strength ? " " + med.strength : ""),
+        p.ds, p.time,
+        p.real === null ? "" : fmtMin(p.real),
+        p.diff === null ? "" : String(Math.round(p.diff)),
+        statusOf(p).txt.replace(/^\S+\s/, "")
+      ]);
     }
   }
   const csv = "﻿" + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");

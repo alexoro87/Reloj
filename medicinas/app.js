@@ -128,25 +128,106 @@ const doseKey = (medId, dateStr, time) => `${medId}|${dateStr}|${time}`;
 // Tratamientos con duración: solo cuentan las tomas desde la primera hasta el final
 function inWindow(med, due) {
   const t = due.getTime();
+  if (med.schedFrom && t < med.schedFrom) return false; // el horario actual rige desde que se cambió
   if (med.startAt && t < med.startAt) return false;
   if (med.endAt && t >= med.endAt) return false;
   return true;
 }
 
 // scope: "view" = lo que se ve con la persona elegida, "alarm" = lo que avisa este teléfono, "all" = todo
-function dosesFor(date, scope = "view") {
+/* ----- Cambios de horario: el historial se conserva ----- */
+// Cada vez que cambia el horario de una medicina, el horario anterior se guarda en med.prev
+// (válido hasta el momento del cambio) y el nuevo rige desde med.schedFrom.
+const SCHED_FIELDS = ["times", "freq", "plan", "everyH", "startDate", "startAt", "endDate", "endAt", "durationDays"];
+const schedSig = m => JSON.stringify(SCHED_FIELDS.map(k => m[k] ?? null));
+
+// Índice de tomas registradas por medicina y día (para mostrar las de horarios anteriores)
+let logIdx = null, logIdxRef = null, logIdxLen = -1;
+function loggedTimes(medId, ds) {
+  const n = Object.keys(state.log).length;
+  if (logIdxRef !== state.log || logIdxLen !== n) {
+    logIdx = new Map();
+    for (const k of Object.keys(state.log)) {
+      const [mid, d, t] = k.split("|");
+      const id = mid + "|" + d;
+      if (!logIdx.has(id)) logIdx.set(id, []);
+      logIdx.get(id).push(t);
+    }
+    logIdxRef = state.log; logIdxLen = n;
+  }
+  return logIdx.get(medId + "|" + ds) || [];
+}
+
+// Medicinas que cambiaron de horario antes de guardar el historial: el cambio se toma
+// en la primera toma registrada con el horario actual (para no marcar faltas hacia atrás)
+const legacyFromCache = new Map();
+function legacySchedFrom(med) {
+  if (med.schedFrom || med.prev?.length) return null;
+  const sig = med.id + schedSig(med) + Object.keys(state.log).length;
+  if (legacyFromCache.has(sig)) return legacyFromCache.get(sig);
+  let orphan = false, first = null;
+  const pre = med.id + "|";
+  for (const k of Object.keys(state.log)) {
+    if (!k.startsWith(pre)) continue;
+    const [, d, t] = k.split("|");
+    if (!med.times.includes(t)) { orphan = true; continue; }
+    const due = atTime(d, t).getTime();
+    if (first === null || due < first) first = due;
+  }
+  const r = orphan && first ? first : null;
+  legacyFromCache.set(sig, r);
+  return r;
+}
+
+// Horarios de una medicina: los anteriores (cada uno hasta su cambio) y el actual
+function medSegments(med) {
+  const segs = [];
+  let from = null;
+  for (const p of med.prev || []) {
+    const until = p.until;
+    segs.push({ ...med, ...p, paused: false, schedFrom: from, endAt: p.endAt ? Math.min(p.endAt, until) : until,
+      endDate: p.endDate && p.endDate < ymd(new Date(until)) ? p.endDate : ymd(new Date(until)) });
+    from = until;
+  }
+  segs.push(from || legacySchedFrom(med) ? { ...med, schedFrom: Math.max(from || 0, med.schedFrom || 0, legacySchedFrom(med) || 0) } : med);
+  return segs;
+}
+
+// Tomas de una medicina en un día, con todos sus horarios y las ya registradas
+function medDosesOn(med, date, ignorePause = false) {
   const ds = ymd(date);
+  const out = [];
+  const seen = new Set();
+  for (const m of medSegments(med)) {
+    if (!isScheduledOn(ignorePause ? { ...m, paused: false } : m, date)) continue;
+    for (const time of m.times) {
+      const key = doseKey(med.id, ds, time);
+      if (seen.has(key)) continue;
+      const due = atTime(ds, time);
+      if (!inWindow(m, due) && !state.log[key]) continue;
+      seen.add(key);
+      out.push({ key, med, time, date: ds, due, entry: state.log[key] || null });
+    }
+  }
+  // tomas registradas con un horario que ya no existe
+  for (const time of loggedTimes(med.id, ds)) {
+    const key = doseKey(med.id, ds, time);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, med, time, date: ds, due: atTime(ds, time), entry: state.log[key] });
+  }
+  return out;
+}
+
+// Toma de un horario que ya se cambió: se ve en el historial pero ya no avisa
+const oldSchedule = d => !!d.med.schedFrom && d.due.getTime() < d.med.schedFrom;
+
+function dosesFor(date, scope = "view") {
   const out = [];
   for (const med of state.meds) {
     if (scope === "view" && !medInView(med)) continue;
     if (scope === "alarm" && !medAlarm(med)) continue;
-    if (!isScheduledOn(med, date)) continue;
-    for (const time of med.times) {
-      const key = doseKey(med.id, ds, time);
-      const due = atTime(ds, time);
-      if (!inWindow(med, due) && !state.log[key]) continue;
-      out.push({ key, med, time, date: ds, due, entry: state.log[key] || null });
-    }
+    out.push(...medDosesOn(med, date));
   }
   return out.sort((a, b) => a.time.localeCompare(b.time) || a.med.name.localeCompare(b.med.name));
 }
@@ -281,7 +362,7 @@ function pendingDue(now = new Date()) {
   const res = [];
   for (const d of [addDays(now, -1), now]) {
     for (const dose of dosesFor(d, "alarm")) {
-      if (dose.entry) continue;
+      if (dose.entry || oldSchedule(dose)) continue;
       const fireAt = lastFireTime(dose, now.getTime());
       if (fireAt !== null) res.push({ ...dose, fireAt });
     }
@@ -449,7 +530,8 @@ function renderToday() {
     week.appendChild(b);
   }
 
-  const doses = dosesFor(selectedDate);
+  // hoy no se muestran pendientes del horario anterior a un cambio (ya no tocan)
+  const doses = dosesFor(selectedDate).filter(d => d.entry || !isToday || !oldSchedule(d));
   const taken = doses.filter(d => d.entry?.status === "taken").length;
   const pct = doses.length ? Math.round((taken / doses.length) * 100) : 0;
   document.getElementById("ring-fg").setAttribute("stroke-dasharray", `${pct} 100`);
@@ -556,15 +638,11 @@ function countDoses(med, from, to) {
   const now = Date.now();
   let total = 0, taken = 0, missed = 0;
   for (let d = startOfDay(from); d <= to; d = addDays(d, 1)) {
-    if (!isScheduledOn({ ...med, paused: false }, d)) continue;
-    const ds = ymd(d);
-    for (const t of med.times) {
-      const due = atTime(ds, t);
-      if (!inWindow(med, due)) continue;
+    for (const dose of medDosesOn(med, d, true)) {
       total++;
-      const st = state.log[doseKey(med.id, ds, t)]?.status;
+      const st = dose.entry?.status;
       if (st === "taken") taken++;
-      else if (!st && now - due.getTime() > 30 * 60000) missed++;
+      else if (!st && now - dose.due.getTime() > 30 * 60000) missed++;
     }
   }
   return { total, taken, missed };
@@ -1108,6 +1186,15 @@ function saveMedFromForm(ev) {
     color: { bp: "#ef4444", temp: "#f59e0b", glu: "#8b5cf6" }[formVType],
     food: "", stockOn: false, rx: { photoIds: [] }
   });
+
+  // Cambio de horario: el anterior se guarda hasta ahora y el nuevo rige desde este momento
+  if (existing && existing.times?.length && schedSig(existing) !== schedSig(med)) {
+    const now = Date.now();
+    const old = Object.fromEntries(SCHED_FIELDS.map(k => [k, existing[k] ?? null]));
+    const segFrom = existing.schedFrom || legacySchedFrom(existing);
+    med.prev = [...(existing.prev || []), { ...old, ...(segFrom ? { from: segFrom } : {}), until: now }];
+    med.schedFrom = now;
+  }
 
   // Si cambió de persona y el perfil anterior era compartido, se borra de allá
   if (existing && existing.profileId !== med.profileId) syncMedDeleted(existing);

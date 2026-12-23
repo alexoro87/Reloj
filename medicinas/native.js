@@ -145,7 +145,7 @@ function nativeDesired() {
   const today = startOfDay(new Date());
   for (let i = -1; i <= NATIVE_DAYS_AHEAD; i++) {
     for (const d of dosesFor(addDays(today, i), "alarm")) {
-      if (d.entry) continue;
+      if (d.entry || oldSchedule(d)) continue;
       // aviso original + repeticiones hasta que se marque (se cancelan al registrar la toma)
       // las repeticiones solo para las próximas 36 h (se renuevan al abrir la app),
       // así los avisos principales alcanzan para 14 días
