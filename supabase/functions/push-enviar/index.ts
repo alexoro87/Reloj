@@ -13,7 +13,13 @@ type Med = {
   freq?: { type?: string; days?: number[]; every?: number }; times: string[];
   startDate: string; endDate?: string | null; startAt?: number | null; endAt?: number | null;
   kind?: string; vitalType?: string; ctx?: string | null; schedFrom?: number | null;
+  mealType?: string; menu?: { mode?: string; text?: string; days?: Record<string, string> };
 };
+const COMIDA: Record<string, string> = { desayuno: "el desayuno", col_am: "la colación", comida: "la comida", col_pm: "la colación", cena: "la cena", otra: "tu comida" };
+const esComida = (m: Med) => m.kind === "meal";
+const menuDe = (m: Med, fecha: string) => m.menu?.mode === "week"
+  ? (m.menu.days || {})[String(new Date(Date.UTC(+fecha.slice(0, 4), +fecha.slice(5, 7) - 1, +fecha.slice(8, 10))).getUTCDay())] || ""
+  : m.menu?.text || "";
 const ARTICULO: Record<string, string> = { bp: "la presión", temp: "la temperatura", glu: "la glucosa" };
 const esMedicion = (m: Med) => m.kind === "vital";
 
@@ -154,7 +160,9 @@ Deno.serve(async (req) => {
       for (const sub of activas) {
         if (sub.user_id === r.by_user || !(sub.profile_ids as string[]).includes(r.profile_id) || hecho.has(`${sub.id}#${clave}`)) continue;
         const quien = r.by_name || "Alguien";
-        const titulo = esMedicion(med)
+        const titulo = esComida(med)
+          ? `${r.status === "skipped" ? "✕" : "✓"} ${quien} registró ${COMIDA[med.mealType || ""] || "la comida"}${r.status === "partial" ? " (a medias)" : r.status === "skipped" ? " (no comió)" : ""}`
+          : esMedicion(med)
           ? (r.status === "taken" ? `✓ ${quien} registró ${ARTICULO[med.vitalType || ""] || "una medición"}` : `⏭ ${quien} omitió una medición`)
           : (r.status === "taken" ? `✓ ${quien} registró una toma` : `⏭ ${quien} omitió una toma`);
         const cuerpo = `${nombre.get(r.profile_id) ? nombre.get(r.profile_id) + " · " : ""}${med.name}${med.strength ? " " + med.strength : ""} (${hora})`;
@@ -183,10 +191,14 @@ Deno.serve(async (req) => {
     const ya = cuenta.get(`${c.sub.id}#${c.key}`) ?? 0;
     if (ya > k) continue;
     const art = ARTICULO[c.med.vitalType || ""] || "tus signos";
-    const titulo = esMedicion(c.med)
+    const comida = COMIDA[c.med.mealType || ""] || "la comida";
+    const titulo = esComida(c.med)
+      ? (ya === 0 ? `🍽️ Hora de ${comida}` : `🍽️ ¿Ya se registró ${comida}?`)
+      : esMedicion(c.med)
       ? (ya === 0 ? `🩺 Hora de medir ${art}` : `🩺 ¿Ya mediste ${art}?`)
       : (ya === 0 ? "💊 Es hora de tu medicina" : "💊 ¿Ya tomaste tu medicina?");
-    const cuerpo = `${nombre.get(c.perfil) ? nombre.get(c.perfil) + " · " : ""}${c.med.name}${c.med.strength ? " " + c.med.strength : ""} · ${doseText(c.med)} (${c.hora})`;
+    const detalle = esComida(c.med) ? (menuDe(c.med, c.key.split("|")[1]) || "sin menú") : doseText(c.med);
+    const cuerpo = `${nombre.get(c.perfil) ? nombre.get(c.perfil) + " · " : ""}${c.med.name}${c.med.strength ? " " + c.med.strength : ""} · ${detalle} (${c.hora})`;
     if (await enviar(c.sub, { title: titulo, body: cuerpo, key: c.key, tag: c.key }, c.key, ya + 1)) cuenta.set(`${c.sub.id}#${c.key}`, ya + 1);
   }
   // limpiar registros de más de 2 días

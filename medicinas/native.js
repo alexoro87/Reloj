@@ -180,7 +180,7 @@ async function nativeRescheduleNow() {
       return {
         id,
         title: reminderTitle(d.med, !!d.rep),
-        body: `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med)}${extra ? " · " + extra : ""}`,
+        body: `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med, d.date)}${extra ? " · " + extra : ""}`,
         schedule: { at: new Date(d.at), allowWhileIdle: true },
         channelId: NATIVE_CHANNEL,
         sound: NATIVE_SOUND,

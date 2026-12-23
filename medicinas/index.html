@@ -34,7 +34,10 @@
           <div class="muted small" id="greeting">Hola</div>
           <h1 id="today-title">Hoy</h1>
         </div>
-        <button class="icon-btn" id="btn-go-today" title="Ir a hoy">Hoy</button>
+        <div class="btn-row" style="margin:0">
+          <button class="icon-btn" id="btn-go-today" title="Ir a hoy">Hoy</button>
+          <button class="icon-btn gear" id="btn-open-settings" title="Ajustes" aria-label="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+        </div>
       </header>
       <div class="profile-bar" aria-label="Persona"></div>
 
@@ -102,6 +105,16 @@
       </div>
     </section>
 
+    <!-- DIETA -->
+    <section id="view-diet" class="view">
+      <header class="top">
+        <h1>Dieta</h1>
+        <button class="icon-btn" id="btn-add-meal">+ Programar</button>
+      </header>
+      <div class="profile-bar" aria-label="Persona"></div>
+      <div id="diet-body"></div>
+    </section>
+
     <!-- SIGNOS VITALES -->
     <section id="view-vitals" class="view">
       <header class="top">
@@ -159,6 +172,7 @@
           </div>
           <div class="legend hidden" id="rep-legend-all">
             <span><i class="key key-plan"></i>Horario</span>
+            <span id="rep-legend-old" class="hidden"><i class="key key-old"></i>Horario anterior</span>
             <span><i class="pt-key ok"></i>A tiempo</span>
             <span><i class="pt-key late"></i>Tarde o antes</span>
             <span><b class="miss-ico">✕</b>No tomada</span>
@@ -297,9 +311,9 @@
   <nav class="tabs">
     <button data-view="today" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.6" class="fill"/></svg>Hoy</button>
     <button data-view="meds"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-40 12 12)"><rect x="3" y="8.5" width="18" height="7" rx="3.5"/><path d="M12 8.5v7"/></g></svg>Medicinas</button>
+    <button data-view="diet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10"/><path d="M17 3c-2 1.5-3 4-3 7 0 1.5 1 2.5 2.5 2.5H17v8.5"/></svg>Dieta</button>
     <button data-view="vitals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>Signos</button>
     <button data-view="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/></svg>Progreso</button>
-    <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Ajustes</button>
   </nav>
 
   <!-- Hoja: agregar / editar medicamento -->
@@ -323,6 +337,28 @@
         <section class="step" data-panel="0">
           <h2 class="step-q med-only">¿Qué medicamento es?</h2>
           <h2 class="step-q vital-only">¿Qué quieres medir?</h2>
+          <h2 class="step-q meal-only">¿Qué comida es?</h2>
+          <div class="meal-only">
+            <div class="chips meal-types" id="meal-types"></div>
+            <label class="field hidden" id="meal-name-field"><span>Nombre</span><input name="mealName" placeholder="Ej. Licuado post-entrenamiento" maxlength="40"></label>
+            <div class="field"><span>¿Qué toca comer?</span>
+              <div class="seg" id="meal-mode">
+                <button type="button" data-mmode="daily">Lo mismo diario</button>
+                <button type="button" data-mmode="week">Menú por día</button>
+              </div>
+            </div>
+            <label class="field" id="meal-daily"><textarea name="mealText" rows="2" maxlength="200" placeholder="Ej. 1 manzana y 10 almendras"></textarea></label>
+            <div id="meal-week" class="meal-week hidden">
+              <label class="field"><span>Lunes</span><input name="mealDay1" maxlength="200"></label>
+              <label class="field"><span>Martes</span><input name="mealDay2" maxlength="200"></label>
+              <label class="field"><span>Miércoles</span><input name="mealDay3" maxlength="200"></label>
+              <label class="field"><span>Jueves</span><input name="mealDay4" maxlength="200"></label>
+              <label class="field"><span>Viernes</span><input name="mealDay5" maxlength="200"></label>
+              <label class="field"><span>Sábado</span><input name="mealDay6" maxlength="200"></label>
+              <label class="field"><span>Domingo</span><input name="mealDay0" maxlength="200"></label>
+            </div>
+            <label class="field"><span>Indicaciones (opcional)</span><input name="mealNotes" maxlength="120" placeholder="Ej. sin azúcar, porción chica"></label>
+          </div>
           <div class="vital-only">
             <div class="chips vs-types" id="vs-types"></div>
             <div class="field" id="vs-ctx-field"><span>¿Cuándo se mide?</span><div class="chips" id="vs-ctx"></div></div>
@@ -534,7 +570,9 @@
           <button class="btn full" data-act="taken">✓ Tomada</button>
           <button class="btn ghost full" data-act="taken-other">✓ Tomada a otra hora…</button>
           <button class="btn warn full" data-act="snooze">⏱ Posponer</button>
+          <button class="btn ghost full hidden" data-act="partial">½ Comió la mitad</button>
           <button class="btn ghost full" data-act="skipped">✕ Omitir</button>
+          <button class="btn ghost full hidden" data-act="note">📝 Nota</button>
           <button class="btn ghost full" data-act="undo">↺ Deshacer</button>
           <button class="btn ghost full" data-act="close">Cancelar</button>
         </div>
@@ -686,6 +724,7 @@
   <script src="photos.js"></script>
   <script src="scan.js"></script>
   <script src="vitals.js"></script>
+  <script src="diet.js"></script>
   <script src="push.js"></script>
   <script src="help.js"></script>
 </body>

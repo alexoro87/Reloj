@@ -120,6 +120,7 @@ function renderReports() {
   document.getElementById("rep-viz-title").textContent = all ? "Todas las tomas del día" : "Hora programada vs. hora real";
   document.getElementById("rep-legend-all").classList.toggle("hidden", !all);
   document.getElementById("rep-legend-one").classList.toggle("hidden", all);
+  document.getElementById("rep-legend-old").classList.toggle("hidden", !all || !repPoints.some(p => !med.times.includes(p.time)));
   renderReportTable();
   if (all) drawChartAll(); else drawChart();
 }
@@ -292,7 +293,12 @@ function drawChartAll() {
   }
   const days = [...new Set(pts.map(p => p.ds))];
   const plans = [...new Set(pts.map(p => p.plan))].sort((a, b) => a - b);
-  const M = { l: 44, r: 50, t: 12, b: 28 };
+  // horario anterior a un cambio: horas que ya no están en el horario actual
+  const med = state.meds.find(m => m.id === rep.medId);
+  const isOld = p => !!med && !med.times.includes(p.time);
+  const oldPlans = new Set(pts.filter(isOld).map(p => p.plan));
+  const changeAt = med ? (med.schedFrom || legacySchedFrom(med)) : null;
+  const M = { l: 44, r: oldPlans.size ? 70 : 50, t: 12, b: 28 };
   const iw = W - M.l - M.r, ih = H - M.t - M.b;
   const vals = pts.flatMap(p => p.real === null ? [p.plan] : [p.plan, p.real]);
   let lo = Math.min(...vals) - 30, hi = Math.max(...vals) + 30;
@@ -313,10 +319,28 @@ function drawChartAll() {
     const d = parseYmd(ds);
     svgEl("text", { x: x(i), y: H - 8, class: "axis", "text-anchor": "middle" }, svg).textContent = `${d.getDate()}/${d.getMonth() + 1}`;
   });
-  // una línea punteada por horario, con su hora a la derecha
+  // una línea punteada por horario, con su hora a la derecha; el horario anterior en morado y solo hasta el cambio
   for (const pl of plans) {
-    svgEl("line", { x1: M.l, x2: M.l + iw, y1: y(pl), y2: y(pl), class: "plan" }, svg);
-    svgEl("text", { x: M.l + iw + 6, y: y(pl) + 4, class: "dlabel" }, svg).textContent = fmtMin(pl).slice(0, 5);
+    if (oldPlans.has(pl) && !pts.some(p => p.plan === pl && !isOld(p))) {
+      const idx = pts.filter(p => p.plan === pl).map(p => days.indexOf(p.ds));
+      const x2 = x(Math.max(...idx));
+      svgEl("line", { x1: M.l, x2: Math.max(x2, M.l + 4), y1: y(pl), y2: y(pl), class: "plan old" }, svg);
+      svgEl("text", { x: M.l + iw + 6, y: y(pl) + 4, class: "dlabel old" }, svg).textContent = fmtMin(pl).slice(0, 5) + " ant.";
+    } else {
+      svgEl("line", { x1: M.l, x2: M.l + iw, y1: y(pl), y2: y(pl), class: "plan" }, svg);
+      svgEl("text", { x: M.l + iw + 6, y: y(pl) + 4, class: "dlabel" }, svg).textContent = fmtMin(pl).slice(0, 5);
+    }
+  }
+  // día del cambio de horario
+  if (changeAt && oldPlans.size) {
+    const cds = ymd(new Date(changeAt));
+    let ci = days.findIndex(ds => ds >= cds);
+    if (ci >= 0) {
+      const cx = n === 1 ? x(0) : (ci === 0 ? x(0) : (x(ci - 1) + x(ci)) / 2);
+      svgEl("line", { x1: cx, x2: cx, y1: M.t, y2: M.t + ih, class: "change" }, svg);
+      const d = new Date(changeAt);
+      svgEl("text", { x: cx + 4, y: M.t + 10, class: "axis change-txt" }, svg).textContent = `Cambio de horario · ${d.getDate()}/${d.getMonth() + 1}`;
+    }
   }
   const cross = svgEl("line", { class: "cross", y1: M.t, y2: M.t + ih, x1: 0, x2: 0, visibility: "hidden" }, svg);
   const col = ds => days.indexOf(ds);
@@ -372,7 +396,8 @@ function showTipDay(ds, px, W) {
     const st = statusOf(p);
     const r = document.createElement("div");
     r.className = "t-row";
-    const b = document.createElement("b"); b.textContent = fmtMin(p.plan).slice(0, 5);
+    const med = state.meds.find(m => m.id === rep.medId);
+    const b = document.createElement("b"); b.textContent = fmtMin(p.plan).slice(0, 5) + (med && !med.times.includes(p.time) ? " (anterior)" : "");
     const s = document.createElement("span"); s.textContent = p.real === null ? "" : "→ " + fmtMin(p.real).slice(0, 5) + " ";
     const badge = document.createElement("span"); badge.className = "badge " + st.cls; badge.textContent = st.txt;
     r.append(b, s, badge);

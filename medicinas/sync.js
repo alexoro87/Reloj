@@ -101,7 +101,8 @@ function applyLogRow(row) {
     status: row.status,
     at: row.taken_at ? Date.parse(row.taken_at) : Date.parse(row.updated_at),
     by: row.by_name || "",
-    byUser: row.by_user || null
+    byUser: row.by_user || null,
+    ...(row.note ? { note: row.note } : {})
   };
   delete state.snooze[row.dose_key];
   return true;
@@ -197,7 +198,7 @@ async function syncFlush() {
         const e = state.log[op.id];
         ({ error } = await sb.from("dose_logs").upsert({
           profile_id: op.profileId, dose_key: op.id, med_id: op.medId,
-          status: e?.status || null, taken_at: e ? new Date(e.at).toISOString() : null
+          status: e?.status || null, taken_at: e ? new Date(e.at).toISOString() : null, note: e?.note || null
         }));
       } else if (op.t === "vital") {
         const v = (state.vitals || []).find(x => x.id === op.id);
@@ -345,10 +346,10 @@ function syncSubscribe() {
       if (applyLogRow(row)) {
         rtChanged();
         // aviso suave si otra persona registró una toma
-        if (row.status === "taken" && before !== "taken" && row.by_user !== syncUserId()) {
+        if ((row.status === "taken" || row.status === "partial") && before !== row.status && row.by_user !== syncUserId()) {
           const med = state.meds.find(m => m.id === row.med_id);
           if (med) {
-            toast(`✓ ${row.by_name || "Alguien"} registró ${med.name}`);
+            toast(`${row.status === "partial" ? "½" : "✓"} ${row.by_name || "Alguien"} registró ${med.name}${row.status === "partial" ? " (a medias)" : ""}`);
             closeNotification(row.dose_key);
             // con la app en segundo plano, también como notificación (en la web con push la manda el servidor)
             if (document.hidden && (NATIVE || !state.settings.pushOn)) {
@@ -428,7 +429,7 @@ async function syncShareUpload(p, newId) {
   }
   const medIds = new Set(meds.map(m => m.id));
   const logs = Object.entries(state.log).filter(([k]) => medIds.has(k.split("|")[0]))
-    .map(([k, e]) => ({ profile_id: newId, dose_key: k, med_id: k.split("|")[0], status: e.status, taken_at: new Date(e.at).toISOString() }));
+    .map(([k, e]) => ({ profile_id: newId, dose_key: k, med_id: k.split("|")[0], status: e.status, taken_at: new Date(e.at).toISOString(), note: e.note || null }));
   for (let i = 0; i < logs.length; i += 500) {
     const { error } = await sb.from("dose_logs").upsert(logs.slice(i, i + 500));
     if (error) throw error;

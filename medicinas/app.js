@@ -12,8 +12,28 @@ const isVitalSched = m => m?.kind === "vital";
 const realMeds = () => state.meds.filter(m => !isVitalSched(m));
 const VITAL_ICON = { bp: "🩺", temp: "🌡️", glu: "🩸" };
 const VITAL_ART = { bp: "la presión", temp: "la temperatura", glu: "la glucosa" };
-const medIcon = m => isVitalSched(m) ? (VITAL_ICON[m.vitalType] || "🩺") : (FORM_ICON[m.form] || "💊");
+// Comidas y colaciones programadas (pestaña Dieta): también se guardan como una "medicina" de tipo comida
+const isMealSched = m => m?.kind === "meal";
+const isSpecial = m => isVitalSched(m) || isMealSched(m);
+const MEAL_TYPES = {
+  desayuno: { label: "Desayuno", icon: "🍳", art: "el desayuno" },
+  col_am: { label: "Colación de la mañana", icon: "🍎", art: "la colación" },
+  comida: { label: "Comida", icon: "🍽️", art: "la comida" },
+  col_pm: { label: "Colación de la tarde", icon: "🥪", art: "la colación" },
+  cena: { label: "Cena", icon: "🌙", art: "la cena" },
+  otra: { label: "Otra", icon: "🥗", art: "tu comida" }
+};
+// Qué toca comer ese día (menú diario o por día de la semana)
+function mealMenu(med, ds) {
+  const m = med.menu || {};
+  if (m.mode === "week") return (m.days || {})[ds ? parseYmd(ds).getDay() : new Date().getDay()] || "";
+  return m.text || "";
+}
+const isDone = e => e?.status === "taken" || e?.status === "partial";
+const medIcon = m => isVitalSched(m) ? (VITAL_ICON[m.vitalType] || "🩺")
+  : isMealSched(m) ? (MEAL_TYPES[m.mealType]?.icon || "🍽️") : (FORM_ICON[m.form] || "💊");
 function reminderTitle(med, repeat) {
+  if (isMealSched(med)) { const art = MEAL_TYPES[med.mealType]?.art || "la comida"; return repeat ? `🍽️ ¿Ya se registró ${art}?` : `🍽️ Hora de ${art}`; }
   if (isVitalSched(med)) return repeat ? `🩺 ¿Ya mediste ${VITAL_ART[med.vitalType] || "tus signos"}?` : `🩺 Hora de medir ${VITAL_ART[med.vitalType] || "tus signos"}`;
   return repeat ? "💊 ¿Ya tomaste tu medicina?" : "💊 Es hora de tu medicina";
 }
@@ -247,13 +267,14 @@ function adherence(fromDate, toDate, medId) {
       if (medId && dose.med.id !== medId) continue;
       if (dose.due > now) continue; // aún no toca
       total++;
-      if (dose.entry?.status === "taken") taken++;
+      if (isDone(dose.entry)) taken++;
     }
   }
   return { total, taken, pct: total ? Math.round((taken / total) * 100) : null };
 }
 
-function doseText(med) {
+function doseText(med, ds) {
+  if (isMealSched(med)) return mealMenu(med, ds) || "Sin menú";
   if (isVitalSched(med)) return med.vitalType === "glu" ? (med.ctx === "despues" ? "Medir después de comer" : med.ctx === "otro" ? "Medir" : "Medir en ayunas") : "Medir";
   const q = med.qty || 1;
   const unitMap = {
@@ -266,13 +287,13 @@ function doseText(med) {
   return `${q} ${q === 1 ? one : many}`;
 }
 
-function setDose(key, status, at = Date.now()) {
+function setDose(key, status, at = Date.now(), note = undefined) {
   const dose = findDose(key);
   if (!dose) return;
   const prev = state.log[key]?.status;
   if (prev === "taken") adjustStock(dose.med, +(dose.med.qty || 1));
   if (status) {
-    state.log[key] = { status, at, by: myName(), byUser: syncUserId() };
+    state.log[key] = { status, at, by: myName(), byUser: syncUserId(), ...(note ? { note } : {}) };
     if (status === "taken") adjustStock(dose.med, -(dose.med.qty || 1));
   } else {
     delete state.log[key];
@@ -323,6 +344,7 @@ async function registerSW() {
 function handleExternalAction(act, key) {
   if (!key || !findDose(key)) return;
   if (act === "take" && isVitalSched(findDose(key).med)) openVitalSheet(null, { schedKey: key });
+  else if (act === "take" && isMealSched(findDose(key).med)) { setDose(key, "taken"); toast("✓ Comida registrada"); }
   else if (act === "take") { setDose(key, "taken"); toast("✓ Toma registrada"); }
   else if (act === "snooze") snooze(key);
   else openActionSheet(key);
@@ -383,7 +405,7 @@ function checkReminders() {
     const repeat = d.fireAt > (state.snooze[d.key] || d.due.getTime());
     notify(
       reminderTitle(d.med, repeat),
-      `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med)}${extra ? " · " + extra : ""}`,
+      `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med, d.date)}${extra ? " · " + extra : ""}`,
       d.key,
       [{ action: "take", title: "✓ Tomada" }, { action: "snooze", title: `⏱ ${state.settings.snoozeMin} min` }]
     );
@@ -458,7 +480,7 @@ function showAlarm(list) {
   document.getElementById("alarm-list").innerHTML = list.map(d => `
     <div class="alarm-item">
       <div class="dose-name">${medIcon(d.med)} ${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
-      <div class="muted small">${d.time} · ${doseText(d.med)}${d.med.food ? " · " + esc(d.med.food) : ""}</div>
+      <div class="muted small">${d.time} · ${esc(doseText(d.med, d.date))}${d.med.food ? " · " + esc(d.med.food) : ""}</div>
       <div class="btn-row">
         <button class="btn" data-alarm="take" data-key="${esc(d.key)}">✓ Marcar tomada</button>
         <button class="btn warn" data-alarm="snooze" data-key="${esc(d.key)}">⏱ ${state.settings.snoozeMin} min</button>
@@ -499,6 +521,7 @@ function renderAll() {
   if (currentView === "progress") renderProgress();
   if (currentView === "reports") renderReports();
   if (currentView === "vitals") renderVitals();
+  if (currentView === "diet") renderDiet();
   renderNotifUI();
 }
 
@@ -532,7 +555,7 @@ function renderToday() {
 
   // hoy no se muestran pendientes del horario anterior a un cambio (ya no tocan)
   const doses = dosesFor(selectedDate).filter(d => d.entry || !isToday || !oldSchedule(d));
-  const taken = doses.filter(d => d.entry?.status === "taken").length;
+  const taken = doses.filter(d => isDone(d.entry)).length;
   const pct = doses.length ? Math.round((taken / doses.length) * 100) : 0;
   document.getElementById("ring-fg").setAttribute("stroke-dasharray", `${pct} 100`);
   document.getElementById("ring-text").textContent = doses.length ? pct + "%" : "–";
@@ -593,6 +616,12 @@ function renderToday() {
 // "tomada 08:05 por Papá" (el nombre solo en perfiles compartidos)
 function entryText(e, key) {
   if (!e) return "";
+  const dose = key ? findDose(key) : null;
+  if (isMealSched(dose?.med)) {
+    const by = e.by && e.byUser && e.byUser !== syncUserId() ? ` por ${e.by}` : "";
+    const what = e.status === "taken" ? "comió todo" : e.status === "partial" ? "comió la mitad" : "no comió";
+    return `${what}${e.status !== "skipped" ? " " + hhmm(new Date(e.at)) : ""}${by}${e.note ? " · " + e.note : ""}`;
+  }
   const vit = key && (state.vitals || []).find(v => v.schedKey === key);
   if (vit && e.status === "taken") {
     const by = e.by && e.byUser && e.byUser !== syncUserId() ? ` por ${e.by}` : "";
@@ -608,7 +637,7 @@ function doseCard(d, now) {
   const late = !st && now - d.due > 30 * 60000;
   const snz = state.snooze[d.key] && state.snooze[d.key] > now.getTime() ? ` · pospuesta a ${hhmm(new Date(state.snooze[d.key]))}` : "";
   const when = st ? " · " + esc(entryText(d.entry, d.key)) : snz;
-  const sub = [d.med.strength, doseText(d.med), d.med.food].filter(Boolean).map(esc).join(" · ") + when;
+  const sub = (isMealSched(d.med) ? esc(doseText(d.med, d.date)) : [d.med.strength, doseText(d.med, d.date), d.med.food].filter(Boolean).map(esc).join(" · ")) + when;
   const who = multiProfile() && state.currentProfile === "all"
     ? `<span class="who" style="--pc:${profileOf(d.med).color}">${esc(profileOf(d.med).name)}</span>` : "";
   return `<div class="dose ${st}" style="--c:${d.med.color}" data-key="${esc(d.key)}">
@@ -617,7 +646,7 @@ function doseCard(d, now) {
       <div class="dose-name">${esc(d.med.name)} ${who}</div>
       <div class="dose-sub">${sub}</div>
     </div>
-    <button class="status ${st} ${late ? "late" : ""}" data-quick="${esc(d.key)}" aria-label="Marcar como tomada">${st === "skipped" ? "✕" : "✓"}</button>
+    <button class="status ${st} ${late ? "late" : ""}" data-quick="${esc(d.key)}" aria-label="Marcar como tomada">${st === "skipped" ? "✕" : st === "partial" ? "½" : "✓"}</button>
   </div>`;
 }
 
@@ -636,16 +665,18 @@ function freqText(med) {
 // Cuenta las tomas de un tratamiento entre dos días: total, tomadas y vencidas sin registrar
 function countDoses(med, from, to) {
   const now = Date.now();
-  let total = 0, taken = 0, missed = 0;
+  let total = 0, taken = 0, missed = 0, partial = 0, skipped = 0;
   for (let d = startOfDay(from); d <= to; d = addDays(d, 1)) {
     for (const dose of medDosesOn(med, d, true)) {
       total++;
       const st = dose.entry?.status;
       if (st === "taken") taken++;
+      else if (st === "partial") { taken++; partial++; }
+      else if (st === "skipped") skipped++;
       else if (!st && now - dose.due.getTime() > 30 * 60000) missed++;
     }
   }
-  return { total, taken, missed };
+  return { total, taken, missed, partial, skipped };
 }
 
 // Texto de tomas: "Tomas 4 de 9" y, si aplica, cuántas pasaron sin registrar (en rojo)
@@ -670,7 +701,7 @@ function durationText(med) {
 
 function renderMeds() {
   const el = document.getElementById("meds-list");
-  const list = state.meds.filter(m => medInView(m) && !isVitalSched(m));
+  const list = state.meds.filter(m => medInView(m) && !isSpecial(m));
   if (!list.length) {
     el.innerHTML = `<div class="empty"><div class="big">🗂️</div><p>Aquí verás los medicamentos.</p></div>`;
     return;
@@ -798,6 +829,7 @@ function showView(v) {
   if (v === "progress") renderProgress();
   if (v === "reports") renderReports();
   if (v === "vitals") renderVitals();
+  if (v === "diet") renderDiet();
   window.scrollTo(0, 0);
 }
 
@@ -821,7 +853,8 @@ function renderForChips() {
 const STEPS = 4;
 let formKind = "med";       // "med" o "vital" (medición programada)
 let formVType = "bp", formVCtx = "ayunas";
-const stepsCount = () => formKind === "vital" ? 3 : STEPS;
+const stepsCount = () => formKind === "vital" || formKind === "meal" ? 3 : STEPS;
+let formMeal = { type: "desayuno", mode: "daily" };
 
 // Hora redondeada a los próximos 15 minutos (valor por defecto de la primera toma)
 function nextQuarter() {
@@ -845,16 +878,27 @@ function renderVitalPick() {
 function openMedForm(id = null, kind = null, vtype = null) {
   editingId = id;
   const med = id ? state.meds.find(m => m.id === id) : null;
-  formKind = med ? (isVitalSched(med) ? "vital" : "med") : (kind || "med");
+  formKind = med ? (isVitalSched(med) ? "vital" : isMealSched(med) ? "meal" : "med") : (kind || "med");
+  const mealMode = formKind === "meal";
+  formMeal = { type: med?.mealType || vtype || "desayuno", mode: med?.menu?.mode || "daily" };
   formVType = med?.vitalType || vtype || (typeof vitalType !== "undefined" ? vitalType : "bp");
   formVCtx = med?.ctx || "ayunas";
   const vital = formKind === "vital";
   document.getElementById("med-form").classList.toggle("vital-mode", vital);
+  document.getElementById("med-form").classList.toggle("meal-mode", mealMode);
   if (vital) renderVitalPick();
   const f = document.getElementById("med-form");
   f.reset();
-  document.getElementById("sheet-title").textContent = vital ? (med ? "Editar medición" : "Programar medición") : (med ? "Editar medicamento" : "Nuevo medicamento");
-  document.querySelector('#steps [data-step="0"] span').textContent = vital ? "Medición" : "Medicina";
+  document.getElementById("sheet-title").textContent = vital ? (med ? "Editar medición" : "Programar medición")
+    : mealMode ? (med ? "Editar comida" : "Programar comida") : (med ? "Editar medicamento" : "Nuevo medicamento");
+  document.querySelector('#steps [data-step="0"] span').textContent = vital ? "Medición" : mealMode ? "Comida" : "Medicina";
+  if (mealMode) {
+    f.mealName.value = med?.mealType === "otra" ? med.name : "";
+    f.mealText.value = med?.menu?.text || "";
+    for (let i = 0; i < 7; i++) f["mealDay" + i].value = med?.menu?.days?.[i] || "";
+    f.mealNotes.value = med?.notes || "";
+    renderMealPick();
+  }
   document.getElementById("btn-delete-med").classList.toggle("hidden", !med);
   document.getElementById("btn-save-top").classList.toggle("invisible", !med);
   document.getElementById("scan-banner").classList.add("hidden");
@@ -923,13 +967,13 @@ function openMedForm(id = null, kind = null, vtype = null) {
   // en mediciones, eliminar y pausar están en el paso 3 (no hay paso de extras)
   const durStep = document.querySelector('#med-form [data-panel="2"]');
   const extrasStep = document.querySelector('#med-form [data-panel="3"]');
-  for (const b of [pauseBtn, del]) (vital ? durStep : extrasStep).appendChild(b);
+  for (const b of [pauseBtn, del]) (vital || formKind === "meal" ? durStep : extrasStep).appendChild(b);
 
   rxOpenForm(med);
   goStep(0);
-  if (vital) document.getElementById("for-field").classList.toggle("hidden", !multiProfile());
+  if (vital || mealMode) document.getElementById("for-field").classList.toggle("hidden", !multiProfile());
   document.getElementById("sheet").classList.remove("hidden");
-  setTimeout(() => !med && !vital && f.name.focus(), 150);
+  setTimeout(() => !med && !vital && !mealMode && f.name.focus(), 150);
 }
 
 function closeSheet(saved = false) {
@@ -949,7 +993,7 @@ function goStep(n) {
     b.classList.toggle("done", i < formStep);
   });
   const last = formStep === stepsCount() - 1;
-  document.querySelector('#steps [data-step="3"]').classList.toggle("hidden", formKind === "vital");
+  document.querySelector('#steps [data-step="3"]').classList.toggle("hidden", formKind === "vital" || formKind === "meal");
   document.getElementById("btn-step-back").classList.toggle("invisible", formStep === 0);
   document.getElementById("btn-step-next").classList.toggle("hidden", last);
   document.getElementById("btn-step-save").classList.toggle("hidden", !last);
@@ -961,7 +1005,8 @@ function goStep(n) {
 // Revisa el paso actual antes de avanzar; devuelve un mensaje si falta algo
 function stepError(step) {
   const f = document.getElementById("med-form");
-  if (step === 0 && formKind !== "vital" && !f.name.value.trim()) return "Escribe el nombre del medicamento";
+  if (step === 0 && formKind === "meal" && formMeal.type === "otra" && !f.mealName.value.trim()) return "Escribe el nombre de la comida";
+  if (step === 0 && formKind === "med" && !f.name.value.trim()) return "Escribe el nombre del medicamento";
   if (step === 1) {
     if (formPlan === "custom") {
       if (!formTimes().length) return "Agrega al menos un horario";
@@ -1076,8 +1121,11 @@ function renderSummary() {
   const p = computePlan();
   const qty = Math.max(0.25, Number(f.qty.value) || 1);
   const fakeMed = { qty, form: f.form.value };
-  const vital = formKind === "vital";
-  const name = esc(vital ? VITAL_TYPES[formVType].label : (f.name.value.trim() || "tu medicamento"));
+  const vital = formKind === "vital" || formKind === "meal";
+  const W = formKind === "meal" ? ["comida", "comidas", "Comida"] : ["medición", "mediciones", "Medición"];
+  const name = esc(formKind === "vital" ? VITAL_TYPES[formVType].label
+    : formKind === "meal" ? (formMeal.type === "otra" ? (f.mealName.value.trim() || "Comida") : MEAL_TYPES[formMeal.type].label)
+    : (f.name.value.trim() || "tu medicamento"));
   const freqLine = formPlan === "custom" ? freqText({ freq: p.freq }) + ` · ${p.times.join(" · ")}`
     : formPlan === "h24" ? `1 vez al día a las ${p.times[0]}`
     : formPlan.startsWith("h") ? `Cada ${p.everyH} horas (${p.times.join(" · ")})`
@@ -1086,10 +1134,10 @@ function renderSummary() {
     const perDay = formPlan.startsWith("d") ? null : (p.freq.type === "daily" ? p.times.length : null);
     el.innerHTML = `
       <div class="ps-title">🔁 Tratamiento continuo</div>
-      <div class="ps-row"><span>${vital ? "Medición" : "Medicamento"}</span><b>${name}</b></div>
+      <div class="ps-row"><span>${vital ? W[2] : "Medicamento"}</span><b>${name}</b></div>
       <div class="ps-row"><span>Frecuencia</span><b>${esc(freqLine)}</b></div>
       <div class="ps-row"><span>Empieza</span><b>${fmtWhen(p.startAt ? new Date(p.startAt) : atTime(p.startDate, p.times[0]))}</b></div>
-      ${perDay ? `<div class="ps-row"><span>${vital ? "Mediciones" : "Tomas"} por día</span><b>${perDay}</b></div>` : ""}
+      ${perDay ? `<div class="ps-row"><span>${vital ? W[1].replace(/^./, c => c.toUpperCase()) : "Tomas"} por día</span><b>${perDay}</b></div>` : ""}
       <p class="hint">Se programará sin fecha de fin. Puedes pausarlo o terminarlo cuando quieras.</p>`;
     return;
   }
@@ -1097,8 +1145,8 @@ function renderSummary() {
   if (!doses.length) { el.innerHTML = `<p class="hint">Con estos datos no queda ninguna toma. Revisa la frecuencia o los días.</p>`; return; }
   const total = doses.length;
   el.innerHTML = `
-    <div class="ps-title">✅ Se programarán <b>${total}</b> ${vital ? (total === 1 ? "medición" : "mediciones") : (total === 1 ? "toma" : "tomas")}</div>
-    <div class="ps-row"><span>${vital ? "Medición" : "Medicamento"}</span><b>${name}</b></div>
+    <div class="ps-title">✅ Se programarán <b>${total}</b> ${vital ? (total === 1 ? W[0] : W[1]) : (total === 1 ? "toma" : "tomas")}</div>
+    <div class="ps-row"><span>${vital ? W[2] : "Medicamento"}</span><b>${name}</b></div>
     <div class="ps-row"><span>Frecuencia</span><b>${esc(freqLine)}</b></div>
     <div class="ps-row"><span>${vital ? "Primera" : "Primera toma"}</span><b>${fmtWhen(doses[0])}</b></div>
     <div class="ps-row"><span>${vital ? "Última" : "Última toma"}</span><b>${fmtWhen(doses[total - 1])}</b></div>
@@ -1180,6 +1228,18 @@ function saveMedFromForm(ev) {
     rx: rxCollect(),
     createdAt: existing?.createdAt || Date.now()
   };
+  if (formKind === "meal") {
+    const days = {};
+    for (let i = 0; i < 7; i++) { const t = f["mealDay" + i].value.trim(); if (t) days[i] = t; }
+    Object.assign(med, {
+      kind: "meal", mealType: formMeal.type,
+      name: formMeal.type === "otra" ? f.mealName.value.trim() : MEAL_TYPES[formMeal.type].label,
+      menu: formMeal.mode === "week" ? { mode: "week", days } : { mode: "daily", text: f.mealText.value.trim() },
+      notes: f.mealNotes.value.trim(), strength: "", form: "meal", qty: 1,
+      color: { desayuno: "#f59e0b", col_am: "#84cc16", comida: "#0f9d8a", col_pm: "#22c55e", cena: "#6366f1", otra: "#64748b" }[formMeal.type],
+      food: "", stockOn: false, rx: { photoIds: [] }
+    });
+  }
   if (vital) Object.assign(med, {
     kind: "vital", vitalType: formVType, ctx: formVType === "glu" ? formVCtx : null,
     name: VITAL_TYPES[formVType].label, strength: "", form: "vital", qty: 1,
@@ -1213,6 +1273,7 @@ function saveMedFromForm(ev) {
   else {
     const n = p.durationDays ? planDoses(p).length : null;
     if (vital) toast(n ? `Listo: ${n} mediciones programadas` : "Medición programada");
+    else if (formKind === "meal") toast(n ? `Listo: ${n} comidas programadas` : "Comida programada");
     else toast(n ? `Listo: ${n} tomas programadas` : "Medicamento agregado");
   }
   if (!existing && "Notification" in window && Notification.permission === "default") {
@@ -1233,7 +1294,7 @@ async function deleteMed() {
   save();
   closeSheet(true);
   renderAll();
-  toast(isVitalSched(med) ? "Medición eliminada" : "Medicamento eliminado");
+  toast(isVitalSched(med) ? "Medición eliminada" : isMealSched(med) ? "Comida eliminada" : "Medicamento eliminado");
 }
 
 /* ================= Hoja de acciones ================= */
@@ -1250,7 +1311,7 @@ function openActionSheet(key) {
       <div class="pill-ico">${medIcon(d.med)}</div>
       <div class="dose-main">
         <div class="dose-name">${esc(d.med.name)} ${esc(d.med.strength || "")}</div>
-        <div class="dose-sub">${d.time} · ${doseText(d.med)}</div>
+        <div class="dose-sub">${d.time} · ${esc(doseText(d.med, d.date))}</div>
         ${d.med.food || d.med.notes ? `<div class="dose-sub">${esc([d.med.food, d.med.notes].filter(Boolean).join(" · "))}</div>` : ""}
         ${d.entry ? `<div class="entry-line ${d.entry.status}">${d.entry.status === "taken" ? "✓" : "✕"} ${esc(entryText(d.entry).replace(/^./, c => c.toUpperCase()))}</div>` : ""}
       </div>
@@ -1258,8 +1319,12 @@ function openActionSheet(key) {
   const st = d.entry?.status;
   const sheet = document.getElementById("action-sheet");
   const vit = isVitalSched(d.med);
-  sheet.querySelector('[data-act="taken"]').textContent = vit ? "✓ Registrar medición" : "✓ Tomada";
-  sheet.querySelector('[data-act="taken-other"]').textContent = vit ? "✓ Registrar con otra hora…" : "✓ Tomada a otra hora…";
+  const meal = isMealSched(d.med);
+  sheet.querySelector('[data-act="taken"]').textContent = vit ? "✓ Registrar medición" : meal ? "✓ Comió todo" : "✓ Tomada";
+  sheet.querySelector('[data-act="taken-other"]').textContent = vit ? "✓ Registrar con otra hora…" : meal ? "✓ Comió a otra hora…" : "✓ Tomada a otra hora…";
+  sheet.querySelector('[data-act="skipped"]').textContent = meal ? "✕ No comió" : "✕ Omitir";
+  sheet.querySelector('[data-act="partial"]').classList.toggle("hidden", !meal || st === "partial" || future);
+  sheet.querySelector('[data-act="note"]').classList.toggle("hidden", !meal || !st);
   sheet.querySelector('[data-act="taken"]').classList.toggle("hidden", st === "taken" || future);
   sheet.querySelector('[data-act="taken-other"]').classList.toggle("hidden", st === "taken" || future);
   sheet.querySelector('[data-act="snooze"]').classList.toggle("hidden", !!st || d.due > new Date());
@@ -1283,8 +1348,20 @@ async function guardDouble(key) {
   }).then(() => false);
 }
 
+// Nota de una comida ("no quiso la fruta")
+async function mealNote(key) {
+  const e = state.log[key];
+  if (!e) return;
+  const t = await ask({ title: "Nota de la comida", input: { value: e.note || "", placeholder: "Ej. no quiso la fruta" }, ok: "Guardar" });
+  if (t === false || t === null || t === undefined) return;
+  setDose(key, e.status, e.at, String(t).trim().slice(0, 200) || undefined);
+  toast("Nota guardada");
+}
+const mealNoteToast = (key, msg) => toast(msg, { action: "Agregar nota", onAction: () => mealNote(key) });
+
 // Marca como tomada con opción de deshacer
 async function markTaken(key, at) {
+  if (isMealSched(findDose(key)?.med)) { setDose(key, "taken", at); mealNoteToast(key, "✓ Comió todo"); return; }
   const dose = findDose(key);
   if (isVitalSched(dose?.med)) { openVitalSheet(null, { schedKey: key, at }); return; } // se escriben los valores
   if (!(await guardDouble(key))) return;
@@ -1303,6 +1380,9 @@ async function onAction(act) {
     if (!t) return;
     markTaken(key, atTime(d.date, t).getTime());
   }
+  else if (act === "partial") { setDose(key, "partial"); mealNoteToast(key, "½ Comió la mitad"); }
+  else if (act === "note") mealNote(key);
+  else if (act === "skipped" && isMealSched(findDose(key)?.med)) { setDose(key, "skipped"); mealNoteToast(key, "✕ No comió"); }
   else if (act === "skipped") { setDose(key, "skipped"); toast("Toma omitida"); }
   else if (act === "undo") { setDose(key, null); toast("Registro deshecho"); }
   else if (act === "snooze") snooze(key);
@@ -1413,6 +1493,7 @@ function bind() {
   document.getElementById("btn-add-med").onclick = () => openMedForm();
   document.getElementById("btn-add-med-2").onclick = () => openMedForm();
   document.getElementById("btn-go-today").onclick = () => { selectedDate = startOfDay(new Date()); renderToday(); };
+  document.getElementById("btn-open-settings").onclick = () => showView("settings");
   document.getElementById("btn-cancel").onclick = () => closeSheet();
   document.getElementById("med-form").onsubmit = saveMedFromForm;
   document.getElementById("btn-delete-med").onclick = deleteMed;
@@ -1480,6 +1561,7 @@ function bind() {
       const d = findDose(key);
       if (d.entry) { openActionSheet(key); return; }
       if (d.due - Date.now() > 12 * 3600e3) { toast(isVitalSched(d.med) ? "Todavía no toca esta medición" : "Todavía no toca esta toma"); return; }
+      if (isMealSched(d.med)) { openActionSheet(key); return; }
       markTaken(key);
       return;
     }
