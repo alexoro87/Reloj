@@ -12,7 +12,7 @@ type Med = {
   id: string; name: string; strength?: string; form?: string; qty?: number; paused?: boolean;
   freq?: { type?: string; days?: number[]; every?: number }; times: string[];
   startDate: string; endDate?: string | null; startAt?: number | null; endAt?: number | null;
-  kind?: string; vitalType?: string; ctx?: string | null;
+  kind?: string; vitalType?: string; ctx?: string | null; schedFrom?: number | null;
 };
 const ARTICULO: Record<string, string> = { bp: "la presión", temp: "la temperatura", glu: "la glucosa" };
 const esMedicion = (m: Med) => m.kind === "vital";
@@ -109,6 +109,7 @@ Deno.serve(async (req) => {
             if (!tocaEseDia(med, dia)) continue;
             const due = ahora.getTime() - minutos * 60000;
             if (med.startAt && due < med.startAt - 60000) continue;
+            if (med.schedFrom && due < med.schedFrom - 60000) continue; // horario cambiado: el nuevo rige desde el cambio
             if (med.endAt && due >= med.endAt) continue;
             cands.push({ sub, perfil, med, key: `${med.id}|${dia}|${hora}`, hora, minutos });
           }
