@@ -77,7 +77,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
   const today = startOfDay(new Date());
   const from = addDays(today, -(days - 1));
   const longDate = d => d.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" });
-  const meds = state.meds.filter(m => !isVitalSched(m) && (!medIds || medIds.includes(m.id))).sort((a, b) => a.name.localeCompare(b.name));
+  const meds = state.meds.filter(m => !isSpecial(m) && (!medIds || medIds.includes(m.id))).sort((a, b) => a.name.localeCompare(b.name));
 
   // Datos por medicamento y horario
   const sections = [];
@@ -156,7 +156,7 @@ async function buildReportPdf({ days, medIds, table, photos }) {
     y += 9;
 
     if (points.length) {
-      drawPdfChartAll(doc, points, ML, y, CW, 56);
+      drawPdfChartAll(doc, points, ML, y, CW, 56, med);
       y += 62;
       if (table) y = drawPdfTable(doc, points, y, { ML, CW, BOTTOM });
     }
@@ -200,6 +200,31 @@ async function buildReportPdf({ days, medIds, table, photos }) {
     ensure(6);
     text("Niveles orientativos para adultos; tu médico interpretará los valores.", ML, y + 1);
     y += 8;
+  }
+
+  /* Dieta: cumplimiento de comidas y colaciones del periodo */
+  const meals = state.meds.filter(m => isMealSched(m) && pids.has(m.profileId)).sort((a, b) => a.times[0].localeCompare(b.times[0]));
+  const mealRows = meals.map(m => ({ m, c: countDoses(m, from, today) })).filter(x => x.c.total);
+  if (mealRows.length) {
+    ensure(30);
+    color(PDF_COLORS.line, "draw"); doc.setLineWidth(0.3); doc.line(ML, y, ML + CW, y);
+    y += 7;
+    font(13, "bold");
+    text("Dieta", ML, y);
+    y += 6;
+    const cols = [0, 50, 72, 118, 138, 158];
+    const row = (vals, bold) => {
+      ensure(6);
+      font(8.5, bold ? "bold" : "normal", bold ? PDF_COLORS.muted : PDF_COLORS.text);
+      vals.forEach((v, i) => text(String(v).slice(0, i === 2 ? 34 : 28), ML + cols[i], y));
+      y += 5;
+    };
+    row(["Comida", "Horario", "Menú", "Completas", "A medias", "Sin comer"], true);
+    for (const { m, c } of mealRows) {
+      const menu = m.menu?.mode === "week" ? "Menú por día" : (m.menu?.text || "");
+      row([`${multiProfile() ? profileOf(m).name + " · " : ""}${m.name}`, m.times.join(", "), menu, `${c.taken - c.partial} de ${c.total}`, c.partial, c.skipped + c.missed]);
+    }
+    y += 4;
   }
 
   /* Anexo: fotos de las recetas (una por página para que se lean bien) */
@@ -309,8 +334,11 @@ function drawPdfChart(doc, pts, X, Y, W, H) {
 }
 
 // Gráfica "reloj del día": una línea punteada por horario y un punto de color por toma
-function drawPdfChartAll(doc, pts, X, Y, W, H) {
-  const pl = 13, pr = 12, pt = 3, pb = 8;
+function drawPdfChartAll(doc, pts, X, Y, W, H, med = null) {
+  const isOld = p => !!med && !med.times.includes(p.time);
+  const oldPlans = new Set(pts.filter(isOld).map(p => p.plan));
+  const changeAt = med ? (med.schedFrom || legacySchedFrom(med)) : null;
+  const pl = 13, pr = oldPlans.size ? 20 : 12, pt = 3, pb = 8;
   const ix = X + pl, iy = Y + pt, iw = W - pl - pr, ih = H - pt - pb;
   const days = [...new Set(pts.map(p => p.ds))];
   const plans = [...new Set(pts.map(p => p.plan))].sort((a, b) => a - b);
@@ -335,13 +363,34 @@ function drawPdfChartAll(doc, pts, X, Y, W, H) {
     const d = parseYmd(ds);
     doc.text(`${d.getDate()}/${d.getMonth() + 1}`, fx(i), Y + H - 2, { align: "center" });
   });
-  doc.setDrawColor(...PDF_COLORS.plan); doc.setLineWidth(0.5); doc.setLineDashPattern([1.6, 1.1], 0);
+  const OLD = [139, 92, 246];
+  doc.setLineWidth(0.5); doc.setLineDashPattern([1.6, 1.1], 0);
+  const onlyOld = p => oldPlans.has(p) && !pts.some(q => q.plan === p && !isOld(q));
   for (const p of plans) {
-    doc.line(ix, fy(p), ix + iw, fy(p));
+    if (onlyOld(p)) {
+      const lastI = Math.max(...pts.filter(q => q.plan === p).map(q => days.indexOf(q.ds)));
+      doc.setDrawColor(...OLD); doc.line(ix, fy(p), Math.max(fx(lastI), ix + 2), fy(p));
+    } else { doc.setDrawColor(...PDF_COLORS.plan); doc.line(ix, fy(p), ix + iw, fy(p)); }
   }
   doc.setLineDashPattern([], 0);
-  doc.setTextColor(...PDF_COLORS.plan); doc.setFont("helvetica", "bold");
-  for (const p of plans) doc.text(fmtMin(p).slice(0, 5), ix + iw + 1.5, fy(p) + 1);
+  doc.setFont("helvetica", "bold");
+  for (const p of plans) {
+    doc.setTextColor(...(onlyOld(p) ? OLD : PDF_COLORS.plan));
+    doc.text(fmtMin(p).slice(0, 5) + (onlyOld(p) ? " ant." : ""), ix + iw + 1.5, fy(p) + 1);
+  }
+  if (changeAt && oldPlans.size) {
+    const cds = ymd(new Date(changeAt));
+    const ci = days.findIndex(ds => ds >= cds);
+    if (ci >= 0) {
+      const cx = n === 1 ? fx(0) : (ci === 0 ? fx(0) : (fx(ci - 1) + fx(ci)) / 2);
+      doc.setDrawColor(...PDF_COLORS.muted); doc.setLineWidth(0.3); doc.setLineDashPattern([0.8, 0.8], 0);
+      doc.line(cx, iy, cx, iy + ih); doc.setLineDashPattern([], 0);
+      const d = new Date(changeAt);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(6.5); doc.setTextColor(...PDF_COLORS.muted);
+      doc.text(`Cambio de horario ${d.getDate()}/${d.getMonth() + 1}`, cx + 1, iy + 3);
+      doc.setFontSize(7);
+    }
+  }
   const r = n > 20 ? 0.8 : 1.1;
   for (const p of pts) {
     const cx = fx(days.indexOf(p.ds));
@@ -362,6 +411,12 @@ function drawPdfChartAll(doc, pts, X, Y, W, H) {
   doc.setDrawColor(...PDF_COLORS.plan); doc.setLineWidth(0.6); doc.setLineDashPattern([1.6, 1.1], 0);
   doc.line(lx, ly - 1, lx + 6, ly - 1); doc.setLineDashPattern([], 0);
   doc.text("Horario", lx + 7.5, ly); lx += 20;
+  if (oldPlans.size) {
+    const ox = X + W - 132;
+    doc.setDrawColor(139, 92, 246); doc.setLineWidth(0.6); doc.setLineDashPattern([1.6, 1.1], 0);
+    doc.line(ox, ly - 1, ox + 6, ly - 1); doc.setLineDashPattern([], 0);
+    doc.text("Horario anterior", ox + 7.5, ly);
+  }
   doc.setFillColor(34, 160, 107); doc.circle(lx + 1, ly - 1, 1, "F"); doc.text("A tiempo", lx + 3, ly); lx += 19;
   doc.setFillColor(232, 163, 23); doc.circle(lx + 1, ly - 1, 1, "F"); doc.text("Tarde o antes", lx + 3, ly); lx += 26;
   doc.setDrawColor(...PDF_COLORS.miss); doc.setLineWidth(0.5);
@@ -414,7 +469,7 @@ function drawPdfTable(doc, pts, y, { ML, CW, BOTTOM }) {
 /* ---------- Interfaz ---------- */
 
 function openPdfSheet() {
-  const visible = state.meds.filter(m => medInView(m) && !isVitalSched(m));
+  const visible = state.meds.filter(m => medInView(m) && !isSpecial(m));
   if (!visible.length) { toast("Agrega un medicamento primero"); return; }
   pdfOpts.medIds = visible.map(m => m.id);
   document.querySelectorAll("#pdf-range button").forEach(b => b.classList.toggle("active", Number(b.dataset.days) === pdfOpts.days));

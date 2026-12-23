@@ -699,3 +699,28 @@ html.big-text body { zoom: 1.15; }
 .vsched-head h3 { margin: 0; }
 .vsched .dose-main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .vsched .dose-sub { white-space: normal; }
+
+/* Dieta */
+#med-form .meal-only { display: none; }
+#med-form.meal-mode .meal-only { display: block; }
+#med-form.meal-mode .med-only { display: none; }
+.meal-types { grid-template-columns: 1fr 1fr; }
+.meal-week .field { margin-bottom: 8px; }
+.status.partial { background: var(--warn); border-color: var(--warn); color: #fff; }
+.dose.partial { opacity: .75; }
+.gear svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; vertical-align: -4px; }
+.diet-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+.diet-stats b { display: block; font-size: 22px; }
+.bar-row { display: grid; grid-template-columns: 120px 1fr 44px; gap: 8px; align-items: center; font-size: 14px; margin: 6px 0; }
+.bar-row .bar { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.bar-row .bar i { display: block; height: 100%; background: var(--primary); }
+.diet-day { border-top: 1px solid var(--line); padding: 8px 0; font-size: 14px; }
+.diet-day:first-of-type { border-top: none; }
+
+/* Horario anterior a un cambio */
+:root { --old: #8b5cf6; }
+#chart .plan.old { stroke: var(--old); }
+#chart .dlabel.old { fill: var(--old); font-size: 10px; }
+#chart .change { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+#chart .change-txt { font-size: 10px; }
+.key-old { border-top: 2px dashed var(--old); }
