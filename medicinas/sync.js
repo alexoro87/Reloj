@@ -126,6 +126,24 @@ function applyVitalRow(row) {
   return true;
 }
 
+function sleepToRow(v) {
+  const { id, profileId, by, byUser, ...data } = v;
+  return { id, profile_id: profileId, data, deleted: false };
+}
+
+function applySleepRow(row) {
+  if (pendingFor("sleep", row.id)) return false;
+  state.sleeps ||= [];
+  const i = state.sleeps.findIndex(v => v.id === row.id);
+  if (row.deleted) {
+    if (i >= 0) { state.sleeps.splice(i, 1); return true; }
+    return false;
+  }
+  const v = { ...row.data, id: row.id, profileId: row.profile_id, by: row.by_name || "", byUser: row.by_user || null };
+  if (i >= 0) state.sleeps[i] = v; else state.sleeps.push(v);
+  return true;
+}
+
 /* ---------- Cola de cambios pendientes (funciona sin internet) ---------- */
 
 const pendingFor = (t, id) => state.sync.outbox.some(o => o.t === t && o.id === id);
@@ -170,6 +188,14 @@ function syncVitalDeleted(v) {
   if (!isShared(profileById(v.profileId))) return;
   queue({ t: "vitaldel", id: v.id, profileId: v.profileId, data: vitalToRow(v).data });
 }
+function syncSleep(v) {
+  if (!isShared(profileById(v.profileId))) return;
+  queue({ t: "sleep", id: v.id, profileId: v.profileId });
+}
+function syncSleepDeleted(v) {
+  if (!isShared(profileById(v.profileId))) return;
+  queue({ t: "sleepdel", id: v.id, profileId: v.profileId, data: sleepToRow(v).data });
+}
 function syncPhotosRemoved(med, photoIds) {
   if (!isShared(profileOf(med))) return;
   for (const id of photoIds) queue({ t: "photodel", id, profileId: med.profileId });
@@ -205,6 +231,11 @@ async function syncFlush() {
         if (v) ({ error } = await sb.from("vitals").upsert(vitalToRow(v)));
       } else if (op.t === "vitaldel") {
         ({ error } = await sb.from("vitals").upsert({ id: op.id, profile_id: op.profileId, data: op.data, deleted: true }));
+      } else if (op.t === "sleep") {
+        const v = (state.sleeps || []).find(x => x.id === op.id);
+        if (v) ({ error } = await sb.from("sleeps").upsert(sleepToRow(v)));
+      } else if (op.t === "sleepdel") {
+        ({ error } = await sb.from("sleeps").upsert({ id: op.id, profile_id: op.profileId, data: op.data, deleted: true }));
       } else if (op.t === "profile") {
         const p = profileById(op.id);
         if (p) ({ error } = await sb.from("profiles").update({ name: p.name, color: p.color }).eq("id", p.id));
@@ -252,7 +283,7 @@ async function syncPull(profileId) {
     p.name = prof.name; p.color = prof.color; changed = true;
   }
 
-  for (const [table, apply] of [["medications", applyMedRow], ["dose_logs", applyLogRow], ["vitals", applyVitalRow]]) {
+  for (const [table, apply] of [["medications", applyMedRow], ["dose_logs", applyLogRow], ["vitals", applyVitalRow], ["sleeps", applySleepRow]]) {
     let page = 0;
     for (;;) {
       const { data, error } = await sb.from(table).select("*")
@@ -369,6 +400,10 @@ function syncSubscribe() {
         }
       }
     })
+    .on("postgres_changes", { event: "*", schema: "public", table: "sleeps" }, ev => {
+      const row = ev.new;
+      if (row?.id && mine(row.profile_id) && applySleepRow(row)) rtChanged();
+    })
     .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, ev => {
       const p = profileById(ev.new?.id);
       if (p && (p.name !== ev.new.name || p.color !== ev.new.color)) { p.name = ev.new.name; p.color = ev.new.color; rtChanged(); }
@@ -399,6 +434,7 @@ async function syncShareProfile(p) {
   p.cloud = true;
   for (const m of state.meds) if (m.profileId === oldId) m.profileId = newId;
   for (const v of state.vitals || []) if (v.profileId === oldId) v.profileId = newId;
+  for (const v of state.sleeps || []) if (v.profileId === oldId) v.profileId = newId;
   if (state.currentProfile === oldId) state.currentProfile = newId;
   save();
 
@@ -409,6 +445,7 @@ async function syncShareProfile(p) {
     p.id = oldId; p.cloud = false;
     for (const m of state.meds) if (m.profileId === newId) m.profileId = oldId;
     for (const v of state.vitals || []) if (v.profileId === newId) v.profileId = oldId;
+    for (const v of state.sleeps || []) if (v.profileId === newId) v.profileId = oldId;
     if (state.currentProfile === newId) state.currentProfile = oldId;
     save();
     rpc("leave_profile", { p_profile: newId }).catch(() => {});
@@ -437,6 +474,11 @@ async function syncShareUpload(p, newId) {
   const vitals = (state.vitals || []).filter(v => v.profileId === newId);
   for (let i = 0; i < vitals.length; i += 500) {
     const { error } = await sb.from("vitals").upsert(vitals.slice(i, i + 500).map(vitalToRow));
+    if (error) throw error;
+  }
+  const sleeps = (state.sleeps || []).filter(v => v.profileId === newId);
+  for (let i = 0; i < sleeps.length; i += 500) {
+    const { error } = await sb.from("sleeps").upsert(sleeps.slice(i, i + 500).map(sleepToRow));
     if (error) throw error;
   }
   for (const m of meds) for (const pid of m.rx?.photoIds || []) queue({ t: "photo", id: pid, profileId: newId });

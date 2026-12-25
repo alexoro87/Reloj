@@ -68,6 +68,8 @@ function renderVitalSched() {
 function renderVitals() {
   const root = document.getElementById("vitals-body");
   if (!root) return;
+  if (typeof renderHealthTab === "function") renderHealthTab();
+  if (typeof healthTab !== "undefined" && healthTab === "sleep") { renderSleep(); return; }
   state.vitals ||= [];
   renderVitalSched();
   const all = vitalsInView().sort((a, b) => b.at - a.at);
@@ -249,7 +251,7 @@ function vitalsInit() {
     const b = e.target.closest("[data-vtype]");
     if (b) { vitalType = b.dataset.vtype; renderVitals(); }
   };
-  document.getElementById("btn-add-vital").onclick = () => openVitalSheet();
+  document.getElementById("btn-add-vital").onclick = () => (typeof healthTab !== "undefined" && healthTab === "sleep" ? openSleepSheet() : openVitalSheet());
   document.getElementById("vital-sched").onclick = e => {
     if (e.target.closest("#btn-sched-vital")) return openVitalSchedForm(null, vitalType);
     const b = e.target.closest("[data-vsched]");

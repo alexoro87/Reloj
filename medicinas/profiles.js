@@ -85,6 +85,7 @@ function migrateProfiles() {
   state.members ||= {};
   state.sync ||= { cursors: {}, outbox: [], uploaded: {} };
   if (!Array.isArray(state.vitals)) state.vitals = [];
+  if (!Array.isArray(state.sleeps)) state.sleeps = [];
   for (const v of state.vitals) if (!profileById(v.profileId)) v.profileId = first;
 }
 
@@ -365,6 +366,7 @@ function removeProfileLocal(id) {
   state.meds = state.meds.filter(m => !ids.has(m.id));
   for (const k of Object.keys(state.log)) if (ids.has(k.split("|")[0])) delete state.log[k];
   state.vitals = (state.vitals || []).filter(v => v.profileId !== id);
+  state.sleeps = (state.sleeps || []).filter(v => v.profileId !== id);
   state.profiles = state.profiles.filter(p => p.id !== id);
   delete state.members[id];
   delete state.sync.cursors[id];

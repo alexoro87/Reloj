@@ -227,6 +227,48 @@ async function buildReportPdf({ days, medIds, table, photos }) {
     y += 4;
   }
 
+  /* Sueño del periodo */
+  const nightsPdf = (state.sleeps || []).filter(v => v.end && !v.nap && pids.has(v.profileId) && v.end >= from.getTime()).sort((a, b) => a.start - b.start);
+  if (nightsPdf.length) {
+    ensure(40);
+    color(PDF_COLORS.line, "draw"); doc.setLineWidth(0.3); doc.line(ML, y, ML + CW, y);
+    y += 7;
+    font(13, "bold");
+    text("Sueño", ML, y);
+    y += 6;
+    const st = sleepStats(nightsPdf);
+    font(9.5, "normal");
+    text(`Promedio: ${fmtDur(Math.round(st.dur))} por noche · se duerme ${st.bed || "-"} · despierta ${st.wake || "-"}${st.q ? ` · calidad ${st.q.toFixed(1)} de 5` : ""}`, ML, y);
+    y += 6;
+    // barras de horas dormidas por noche
+    const bh = 26, bw = Math.min(8, CW / nightsPdf.length - 1), maxH = Math.max(12, ...nightsPdf.map(v => (v.end - v.start) / 3600e3));
+    ensure(bh + 10);
+    color(PDF_COLORS.line, "draw"); doc.setLineWidth(0.2); doc.line(ML, y + bh, ML + CW, y + bh);
+    nightsPdf.forEach((v, i) => {
+      const h = (v.end - v.start) / 3600e3 / maxH * bh;
+      const c = QUALITY_COLOR[v.quality || 0];
+      doc.setFillColor(parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16));
+      doc.rect(ML + i * (bw + 1), y + bh - h, bw, h, "F");
+    });
+    y += bh + 5;
+    const cols = [0, 28, 48, 68, 88, 108, 128];
+    const row = (vals, bold) => {
+      ensure(6);
+      font(8.5, bold ? "bold" : "normal", bold ? PDF_COLORS.muted : PDF_COLORS.text);
+      vals.forEach((v, i) => text(String(v).slice(0, i === 6 ? 40 : 20), ML + cols[i], y));
+      y += 5;
+    };
+    const multiP = new Set(nightsPdf.map(v => v.profileId)).size > 1;
+    row(["Noche", "Se durmió", "Despertó", "Horas", "Calidad", "Despertares", multiP ? "Persona / etiquetas" : "Etiquetas"], true);
+    for (const v of nightsPdf) {
+      const d = new Date(v.start);
+      row([d.toLocaleDateString("es", { weekday: "short", day: "numeric", month: "short" }), hhmm(d), hhmm(new Date(v.end)),
+        fmtDur(Math.round((v.end - v.start) / 60000)), v.quality ? `${v.quality}/5` : "-", v.wakes >= 3 ? "3+" : (v.wakes || 0),
+        [multiP ? profileById(v.profileId)?.name : "", ...(v.tags || [])].filter(Boolean).join(", ")]);
+    }
+    y += 4;
+  }
+
   /* Anexo: fotos de las recetas (una por página para que se lean bien) */
   if (photos) {
     for (const med of meds) {

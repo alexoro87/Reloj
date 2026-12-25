@@ -14,7 +14,9 @@ type Med = {
   startDate: string; endDate?: string | null; startAt?: number | null; endAt?: number | null;
   kind?: string; vitalType?: string; ctx?: string | null; schedFrom?: number | null;
   mealType?: string; menu?: { mode?: string; text?: string; days?: Record<string, string> };
+  bedTime?: string; wakeTime?: string;
 };
+const esSueno = (m: Med) => m.kind === "sleep";
 const COMIDA: Record<string, string> = { desayuno: "el desayuno", col_am: "la colación", comida: "la comida", col_pm: "la colación", cena: "la cena", otra: "tu comida" };
 const esComida = (m: Med) => m.kind === "meal";
 const menuDe = (m: Med, fecha: string) => m.menu?.mode === "week"
@@ -155,7 +157,7 @@ Deno.serve(async (req) => {
     for (const r of recientes) {
       const clave = `reg|${r.dose_key}|${r.updated_at}`;
       const med = (meds.get(r.profile_id) || []).find((m) => m.id === r.med_id);
-      if (!med) continue;
+      if (!med || esSueno(med)) continue; // los avisos de sueño no se anuncian a la familia
       const hora = r.dose_key.split("|")[2] || "";
       for (const sub of activas) {
         if (sub.user_id === r.by_user || !(sub.profile_ids as string[]).includes(r.profile_id) || hecho.has(`${sub.id}#${clave}`)) continue;
@@ -185,19 +187,23 @@ Deno.serve(async (req) => {
   for (const c of cands) {
     if (yaRegistrada.has(`${c.perfil}#${c.key}`) || vencidas.has(c.sub.id)) continue;
     // aviso número k: el original (k = 0) y uno cada repeat_min minutos
-    const cada = c.sub.repeat_min || 0;
+    const cada = esSueno(c.med) ? 0 : (c.sub.repeat_min || 0); // el sueño no repite avisos
     const k = cada ? Math.floor(c.minutos / cada) : (c.minutos < 3 ? 0 : -1);
     if (k < 0) continue;
     const ya = cuenta.get(`${c.sub.id}#${c.key}`) ?? 0;
     if (ya > k) continue;
     const art = ARTICULO[c.med.vitalType || ""] || "tus signos";
     const comida = COMIDA[c.med.mealType || ""] || "la comida";
-    const titulo = esComida(c.med)
+    const titulo = esSueno(c.med)
+      ? (c.hora === c.med.wakeTime ? "☀️ ¿Cómo dormiste?" : "🌙 En 30 min es hora de dormir")
+      : esComida(c.med)
       ? (ya === 0 ? `🍽️ Hora de ${comida}` : `🍽️ ¿Ya se registró ${comida}?`)
       : esMedicion(c.med)
       ? (ya === 0 ? `🩺 Hora de medir ${art}` : `🩺 ¿Ya mediste ${art}?`)
       : (ya === 0 ? "💊 Es hora de tu medicina" : "💊 ¿Ya tomaste tu medicina?");
-    const detalle = esComida(c.med) ? (menuDe(c.med, c.key.split("|")[1]) || "sin menú") : doseText(c.med);
+    const detalle = esSueno(c.med)
+      ? (c.hora === c.med.wakeTime ? "toca para registrar la noche" : `meta: dormir a las ${c.med.bedTime}`)
+      : esComida(c.med) ? (menuDe(c.med, c.key.split("|")[1]) || "sin menú") : doseText(c.med);
     const cuerpo = `${nombre.get(c.perfil) ? nombre.get(c.perfil) + " · " : ""}${c.med.name}${c.med.strength ? " " + c.med.strength : ""} · ${detalle} (${c.hora})`;
     if (await enviar(c.sub, { title: titulo, body: cuerpo, key: c.key, tag: c.key }, c.key, ya + 1)) cuenta.set(`${c.sub.id}#${c.key}`, ya + 1);
   }
