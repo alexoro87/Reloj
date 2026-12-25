@@ -179,8 +179,8 @@ async function nativeRescheduleNow() {
       const extra = [d.med.food, d.med.notes].filter(Boolean).join(" · ");
       return {
         id,
-        title: reminderTitle(d.med, !!d.rep),
-        body: `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med, d.date)}${extra ? " · " + extra : ""}`,
+        title: reminderTitle(d.med, !!d.rep, d.time),
+        body: isSleepSched(d.med) ? `${whoPrefix(d.med)}${d.time === d.med.wakeTime ? "Toca para registrar la noche" : "Meta: dormir a las " + d.med.bedTime}` : `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med, d.date)}${extra ? " · " + extra : ""}`,
         schedule: { at: new Date(d.at), allowWhileIdle: true },
         channelId: NATIVE_CHANNEL,
         sound: NATIVE_SOUND,

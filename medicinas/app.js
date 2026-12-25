@@ -14,7 +14,9 @@ const VITAL_ICON = { bp: "🩺", temp: "🌡️", glu: "🩸" };
 const VITAL_ART = { bp: "la presión", temp: "la temperatura", glu: "la glucosa" };
 // Comidas y colaciones programadas (pestaña Dieta): también se guardan como una "medicina" de tipo comida
 const isMealSched = m => m?.kind === "meal";
-const isSpecial = m => isVitalSched(m) || isMealSched(m);
+// Meta de sueño (sección Salud → Sueño): recordatorio para prepararse y "¿Cómo dormiste?"
+const isSleepSched = m => m?.kind === "sleep";
+const isSpecial = m => isVitalSched(m) || isMealSched(m) || isSleepSched(m);
 const MEAL_TYPES = {
   desayuno: { label: "Desayuno", icon: "🍳", art: "el desayuno" },
   col_am: { label: "Colación de la mañana", icon: "🍎", art: "la colación" },
@@ -31,8 +33,9 @@ function mealMenu(med, ds) {
 }
 const isDone = e => e?.status === "taken" || e?.status === "partial";
 const medIcon = m => isVitalSched(m) ? (VITAL_ICON[m.vitalType] || "🩺")
-  : isMealSched(m) ? (MEAL_TYPES[m.mealType]?.icon || "🍽️") : (FORM_ICON[m.form] || "💊");
-function reminderTitle(med, repeat) {
+  : isMealSched(m) ? (MEAL_TYPES[m.mealType]?.icon || "🍽️") : isSleepSched(m) ? "🌙" : (FORM_ICON[m.form] || "💊");
+function reminderTitle(med, repeat, time) {
+  if (isSleepSched(med)) return time === med.wakeTime ? "☀️ ¿Cómo dormiste?" : "🌙 En 30 min es hora de dormir";
   if (isMealSched(med)) { const art = MEAL_TYPES[med.mealType]?.art || "la comida"; return repeat ? `🍽️ ¿Ya se registró ${art}?` : `🍽️ Hora de ${art}`; }
   if (isVitalSched(med)) return repeat ? `🩺 ¿Ya mediste ${VITAL_ART[med.vitalType] || "tus signos"}?` : `🩺 Hora de medir ${VITAL_ART[med.vitalType] || "tus signos"}`;
   return repeat ? "💊 ¿Ya tomaste tu medicina?" : "💊 Es hora de tu medicina";
@@ -47,8 +50,9 @@ const REPEAT_MAX_MIN = 180;  // los avisos repetidos se detienen a las 3 horas
 function lastFireTime(dose, now = Date.now()) {
   const base = state.snooze[dose.key] || dose.due.getTime();
   if (base > now) return null;
-  const every = Number(state.settings.repeatMin) || 0;
+  const every = isSleepSched(dose.med) ? 0 : Number(state.settings.repeatMin) || 0; // el sueño no repite avisos
   const elapsed = now - base;
+  if (!every && isSleepSched(dose.med)) return elapsed < 20 * 60000 ? base : null;
   if (!every) return elapsed < LATE_WINDOW_MIN * 60000 ? base : null;
   if (elapsed > REPEAT_MAX_MIN * 60000) return null;
   return base + Math.floor(elapsed / (every * 60000)) * every * 60000;
@@ -56,7 +60,7 @@ function lastFireTime(dose, now = Date.now()) {
 // Próximos avisos (original + repeticiones) de una toma pendiente, a partir de ahora
 function upcomingFireTimes(dose, now = Date.now()) {
   const base = state.snooze[dose.key] || dose.due.getTime();
-  const every = Number(state.settings.repeatMin) || 0;
+  const every = isSleepSched(dose.med) ? 0 : Number(state.settings.repeatMin) || 0;
   const out = [];
   for (let t = base, k = 0; t <= base + (every ? REPEAT_MAX_MIN * 60000 : 0); t += Math.max(every, 1) * 60000, k++) {
     if (t > now) out.push({ at: t, rep: k });
@@ -245,7 +249,7 @@ const oldSchedule = d => !!d.med.schedFrom && d.due.getTime() < d.med.schedFrom;
 function dosesFor(date, scope = "view") {
   const out = [];
   for (const med of state.meds) {
-    if (scope === "view" && !medInView(med)) continue;
+    if (scope === "view" && (!medInView(med) || isSleepSched(med))) continue;
     if (scope === "alarm" && !medAlarm(med)) continue;
     out.push(...medDosesOn(med, date));
   }
@@ -274,6 +278,7 @@ function adherence(fromDate, toDate, medId) {
 }
 
 function doseText(med, ds) {
+  if (isSleepSched(med)) return "Sueño";
   if (isMealSched(med)) return mealMenu(med, ds) || "Sin menú";
   if (isVitalSched(med)) return med.vitalType === "glu" ? (med.ctx === "despues" ? "Medir después de comer" : med.ctx === "otro" ? "Medir" : "Medir en ayunas") : "Medir";
   const q = med.qty || 1;
@@ -343,6 +348,7 @@ async function registerSW() {
 
 function handleExternalAction(act, key) {
   if (!key || !findDose(key)) return;
+  if (isSleepSched(findDose(key).med)) { sleepFromReminder(key); return; }
   if (act === "take" && isVitalSched(findDose(key).med)) openVitalSheet(null, { schedKey: key });
   else if (act === "take" && isMealSched(findDose(key).med)) { setDose(key, "taken"); toast("✓ Comida registrada"); }
   else if (act === "take") { setDose(key, "taken"); toast("✓ Toma registrada"); }
@@ -404,7 +410,7 @@ function checkReminders() {
     const extra = [d.med.food, d.med.notes].filter(Boolean).join(" · ");
     const repeat = d.fireAt > (state.snooze[d.key] || d.due.getTime());
     notify(
-      reminderTitle(d.med, repeat),
+      reminderTitle(d.med, repeat, d.time),
       `${whoPrefix(d.med)}${d.med.name}${d.med.strength ? " " + d.med.strength : ""} · ${doseText(d.med, d.date)}${extra ? " · " + extra : ""}`,
       d.key,
       [{ action: "take", title: "✓ Tomada" }, { action: "snooze", title: `⏱ ${state.settings.snoozeMin} min` }]
@@ -526,6 +532,7 @@ function renderAll() {
 }
 
 function renderToday() {
+  if (typeof renderSleepQuick === "function") renderSleepQuick();
   const now = new Date();
   const isToday = ymd(selectedDate) === ymd(now);
   const h = now.getHours();

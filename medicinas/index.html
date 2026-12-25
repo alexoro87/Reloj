@@ -62,6 +62,7 @@
         <button class="btn small" id="btn-enable-notif">Activar</button>
       </div>
 
+      <div id="sleep-quick" class="sleep-quick hidden"></div>
       <div id="today-list"></div>
     </section>
 
@@ -118,13 +119,20 @@
     <!-- SIGNOS VITALES -->
     <section id="view-vitals" class="view">
       <header class="top">
-        <h1>Signos vitales</h1>
+        <h1>Salud</h1>
         <button class="icon-btn" id="btn-add-vital">+ Registrar</button>
       </header>
       <div class="profile-bar" aria-label="Persona"></div>
-      <div id="vital-sched"></div>
-      <div class="seg vital-types" id="vital-types"></div>
-      <div id="vitals-body"></div>
+      <div class="seg" id="health-seg" style="margin-bottom:6px">
+        <button type="button" data-htab="vitals">🩺 Signos vitales</button>
+        <button type="button" data-htab="sleep">🌙 Sueño</button>
+      </div>
+      <div id="vitals-pane">
+        <div id="vital-sched"></div>
+        <div class="seg vital-types" id="vital-types"></div>
+        <div id="vitals-body"></div>
+      </div>
+      <div id="sleep-pane" class="hidden"></div>
     </section>
 
     <!-- REPORTES -->
@@ -312,7 +320,7 @@
     <button data-view="today" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.6" class="fill"/></svg>Hoy</button>
     <button data-view="meds"><svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-40 12 12)"><rect x="3" y="8.5" width="18" height="7" rx="3.5"/><path d="M12 8.5v7"/></g></svg>Medicinas</button>
     <button data-view="diet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10"/><path d="M17 3c-2 1.5-3 4-3 7 0 1.5 1 2.5 2.5 2.5H17v8.5"/></svg>Dieta</button>
-    <button data-view="vitals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>Signos</button>
+    <button data-view="vitals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>Salud</button>
     <button data-view="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/></svg>Progreso</button>
   </nav>
 
@@ -612,6 +620,49 @@
     </form>
   </div>
 
+  <!-- Hoja: registrar sueño -->
+  <div class="sheet-backdrop hidden" id="sleep-sheet">
+    <form class="sheet small-sheet" id="sleep-form" autocomplete="off" novalidate>
+      <div class="sheet-body">
+        <h3 id="sleep-sheet-title">Registrar sueño</h3>
+        <div class="field" id="sleep-for"><span>¿De quién?</span><div class="for-chips" id="sleep-for-chips"></div></div>
+        <label class="field"><span>Se durmió</span><input name="start" type="datetime-local"></label>
+        <label class="field"><span>Despertó</span><input name="end" type="datetime-local"></label>
+        <div class="field"><span>¿Cómo durmió?</span><div class="faces" id="sleep-quality"></div></div>
+        <div class="field"><span>¿Cuántas veces despertó?</span><div class="seg" id="sleep-wakes"></div></div>
+        <div class="field"><span>Etiquetas (opcional)</span><div class="tag-chips" id="sleep-tags"></div></div>
+        <label class="row-toggle"><span>Fue siesta</span><input type="checkbox" id="sleep-nap"></label>
+        <label class="field"><span>Nota (opcional)</span><input name="note" maxlength="200" placeholder="Ej. tuvo pesadillas"></label>
+        <div class="action-buttons">
+          <button class="btn full" type="submit">Guardar</button>
+          <button class="btn ghost full danger-text hidden" type="button" id="btn-sleep-delete">Eliminar</button>
+          <button class="btn ghost full" type="button" id="btn-sleep-cancel">Cancelar</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- Hoja: meta de sueño -->
+  <div class="sheet-backdrop hidden" id="sleep-goal-sheet">
+    <form class="sheet small-sheet" id="sleep-goal-form" autocomplete="off" novalidate>
+      <div class="sheet-body">
+        <h3>🎯 Meta de sueño</h3>
+        <p class="muted small" id="sleep-goal-who"></p>
+        <div class="grid2">
+          <label class="field"><span>Hora de dormir</span><input name="bed" type="time"></label>
+          <label class="field"><span>Hora de despertar</span><input name="wake" type="time"></label>
+        </div>
+        <p class="rep-summary" id="sleep-goal-hours"></p>
+        <label class="row-toggle"><span>Recordatorios (30 min antes de dormir y «¿Cómo dormiste?»)</span><input type="checkbox" name="remind" checked></label>
+        <div class="action-buttons">
+          <button class="btn full" type="submit">Guardar</button>
+          <button class="btn ghost full danger-text hidden" type="button" id="btn-goal-delete">Quitar meta</button>
+          <button class="btn ghost full" type="button" id="btn-goal-cancel">Cancelar</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <!-- Hoja: reporte en PDF -->
   <div class="sheet-backdrop hidden" id="pdf-sheet">
     <div class="sheet small-sheet">
@@ -725,6 +776,7 @@
   <script src="scan.js"></script>
   <script src="vitals.js"></script>
   <script src="diet.js"></script>
+  <script src="sleep.js"></script>
   <script src="push.js"></script>
   <script src="help.js"></script>
 </body>

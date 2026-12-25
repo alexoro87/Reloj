@@ -724,3 +724,13 @@ html.big-text body { zoom: 1.15; }
 #chart .change { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
 #chart .change-txt { font-size: 10px; }
 .key-old { border-top: 2px dashed var(--old); }
+
+/* Sueño */
+.sleep-quick { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.sleep-btn { font-size: 16px; }
+.faces { display: flex; gap: 8px; }
+.faces button { flex: 1; font-size: 28px; padding: 6px 0; border: 2px solid var(--line); border-radius: 12px; background: var(--card); filter: grayscale(.6); }
+.faces button.active { border-color: var(--primary); background: var(--primary-soft); filter: none; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-chips .mini-chip.on { background: var(--primary); color: #fff; }
+#sleep-form .for-chips { display: flex; flex-wrap: wrap; gap: 6px; }

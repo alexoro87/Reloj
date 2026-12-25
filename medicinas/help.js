@@ -101,8 +101,9 @@ const GUIDES = [
 
 const FAQ = [
   ["¿Cómo programo comidas y colaciones?", "Abajo, toca «Dieta» → «+ Programar». Elige la comida (desayuno, colación, comida, cena), escribe qué toca comer (lo mismo diario o un menú por día) y la hora. Te avisará como con las medicinas; al tocar el círculo eliges «comió todo», «la mitad» o «no comió», y puedes agregar una nota. Ajustes está en el engrane ⚙️ de «Hoy»."],
-  ["¿Cómo registro presión, temperatura o glucosa?", "Abajo, toca la pestaña «Signos» y luego «+ Registrar». Elige el tipo, escribe el valor y guarda. Verás la gráfica de los últimos 30 días y se incluye en el reporte PDF. Si el perfil está compartido, tu familia también lo ve."],
-  ["¿Puedo programar cuándo medir?", "Sí. En la pestaña «Signos», toca «+ Programar» en Mediciones programadas: elige qué medir, cada cuánto y por cuántos días. Te avisará como con las medicinas y aparecerá en «Hoy»; al tocar el círculo escribes los valores."],
+  ["¿Cómo registro el sueño?", "En «Hoy», de noche aparece «🌙 Me voy a dormir» y en la mañana «☀️ Ya desperté» (si pusiste una meta o ya registraste noches). También en Salud → Sueño → «+ Registrar sueño». Ahí pones la meta de horas con recordatorios y ves promedios, gráfica y qué influye en el sueño."],
+  ["¿Cómo registro presión, temperatura o glucosa?", "Abajo, toca la pestaña «Salud» y luego «+ Registrar». Elige el tipo, escribe el valor y guarda. Verás la gráfica de los últimos 30 días y se incluye en el reporte PDF. Si el perfil está compartido, tu familia también lo ve."],
+  ["¿Puedo programar cuándo medir?", "Sí. En la pestaña «Salud» (Signos vitales), toca «+ Programar» en Mediciones programadas: elige qué medir, cada cuánto y por cuántos días. Te avisará como con las medicinas y aparecerá en «Hoy»; al tocar el círculo escribes los valores."],
   ["¿Se borra algo al actualizar la app?", "No. La versión nueva se instala encima de la anterior. Aun así, antes de actualizar haz Ajustes → Exportar."],
   ["¿Funciona sin internet?", "Sí. Los recordatorios y el registro funcionan sin internet. Compartir con la familia y escanear recetas necesitan conexión; los cambios se envían al volver la señal."],
   ["¿Quién ve mis datos?", "Lo que no compartes se queda solo en tu teléfono. Un perfil compartido solo lo ven las personas que invitaste."],
