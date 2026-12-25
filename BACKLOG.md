@@ -13,10 +13,16 @@ Ideas y pendientes acordados para próximas versiones.
   publicar las páginas con GitHub Pages (unir la rama a `main`), ficha de la tienda y formularios.
 
 ## En curso
+- Alarmas de Android que no suenan con la app cerrada (Xiaomi): revisar el diagnóstico de Ajustes → Notificaciones
+  y los permisos de MIUI (inicio automático, batería sin restricciones, alarmas y recordatorios).
 - Cancelar las alarmas de Android cuando otra persona registra la toma (Firebase): listo, falta probarlo
   en el teléfono. Pendiente cambiar la llave de Firebase por una nueva (la actual pasó por el chat).
 
 ## Hecho recientemente
+- Sueño (Salud → Sueño): «Me voy a dormir» / «Ya desperté», calidad, etiquetas, meta con avisos, estadísticas y PDF.
+- Dieta: comidas y colaciones programadas con menú, «comió todo / la mitad / no comió», estadísticas y PDF.
+- Cambios de horario sin perder el historial; horario anterior en morado en las gráficas.
+- Pestaña Salud con mediciones programadas; conteo «Tomas X de Y»; gráfica única de horarios.
 - Escanear receta con IA: clave configurada en Supabase y probada.
 - Signos vitales: presión (con pulso), temperatura y glucosa por persona, con niveles orientativos,
   gráfica de 30 días, compartidos con la familia y en el reporte PDF.
